@@ -32,7 +32,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
 
 /* ヘッダー */
-.top { background: var(--navy); color: #fff; border-bottom: 3px solid var(--gold); position: sticky; top: 0; z-index: 10; }
+.top { background: var(--navy); color: #fff; border-bottom: 3px solid var(--gold); }
 .top-in { max-width: 1100px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .brand { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 20px; letter-spacing: .06em; }
 .brand span { color: var(--gold); font-size: 15px; letter-spacing: .02em; }
@@ -180,5 +180,101 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; color: var(--muted); }
 .lg { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-left: 8px; }
 .lg:first-child { margin-left: 0; }
-.cand { border: 2px solid var(--navy); scroll-margin-top: 80px; }
+.cand { border: 2px solid var(--navy); scroll-margin-top: 120px; }
 .edit-row { gap: 6px !important; }
+
+/* ---------- 切替（従業員の3画面・月週日） ---------- */
+.seg { display: flex; gap: 4px; background: var(--subtle); border-radius: 999px; padding: 4px; }
+.seg-3 { position: sticky; top: 0; z-index: 5; box-shadow: 0 2px 8px rgba(24,43,69,.08); }
+.seg-btn { flex: 1; min-height: 44px; border: 0; border-radius: 999px; background: transparent; color: var(--navy); font-weight: 700; cursor: pointer; font-size: 15px; }
+.seg-btn.on { background: var(--navy); color: #fff; }
+.seg-sm { display: inline-flex; padding: 3px; }
+.seg-sm .chip { min-height: 36px; border: 0; background: transparent; color: var(--navy); }
+.seg-sm .chip.on { background: var(--navy); color: #fff; }
+.toolbar { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 6px 0 2px; }
+.toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ---------- スタンプ ---------- */
+.palette { margin-top: 6px; }
+.stamps { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.stamp { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; min-height: 52px; padding: 6px 10px; border-radius: var(--radius-ctl); border: 1px solid var(--control); background: #fff; color: var(--ink); cursor: pointer; text-align: left; }
+.stamp-name { font-weight: 700; font-size: 15px; line-height: 1.3; }
+.stamp-time { font-size: 11px; color: var(--muted); line-height: 1.3; font-variant-numeric: tabular-nums; }
+.stamp.on { background: var(--navy); border-color: var(--navy); color: #fff; box-shadow: 0 0 0 3px var(--gold); }
+.stamp.on .stamp-time { color: #D9DEE7; }
+.stamp-mine { border-style: solid; border-color: var(--gold); }
+.stamp-empty { border-style: dashed; color: var(--muted); }
+.stamps-tools { margin-top: 6px; }
+.stamp-ng .stamp-name { color: var(--short); }
+.stamp-ng.on .stamp-name { color: #fff; }
+.stamp.is-fit { border-color: var(--ok); }
+.stamp.is-warn { border-color: var(--over); }
+.stamp.is-blocked { opacity: .5; cursor: not-allowed; }
+.chip-pref { margin-top: 8px; }
+.chip-sm { min-height: 34px; padding: 2px 10px; }
+.sub-panel { border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 10px 12px; margin-top: 8px; background: #FCFBF8; }
+.fxdot { width: 18px; height: 3px; border-radius: 2px; background: var(--gold); margin-top: 2px; }
+.day .mk { font-size: 11px; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; max-width: 100%; }
+.day.has-shift { background: var(--navy); color: #fff; border-color: var(--navy); }
+.day.has-shift .fx, .day.has-shift .fx2 { color: #fff; border-color: var(--gold); }
+.day.has-draft { border: 1px dashed var(--navy); }
+.day .fx2 { font-size: 10px; line-height: 1.2; }
+.review { display: flex; flex-wrap: wrap; gap: 6px 16px; font-weight: 700; margin: 4px 0; }
+
+/* 確定勤務・休憩 */
+.shift-card { border: 1px solid var(--line); border-left: 4px solid var(--navy); border-radius: var(--radius-ctl); padding: 10px 12px; margin-top: 8px; }
+.shift-card.draft { border-left-style: dashed; border-left-color: var(--over); }
+.break-box { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+.break-box div { display: flex; flex-direction: column; background: var(--subtle); border-radius: 8px; padding: 4px 8px; }
+.break-box strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* ---------- 週の表 ---------- */
+.wk { border-collapse: separate; border-spacing: 0; min-width: 760px; width: 100%; font-size: 13px; }
+.wk th, .wk td { border-bottom: 1px solid var(--line); padding: 4px; text-align: center; vertical-align: top; }
+.wk thead th { color: var(--muted); font-weight: 600; white-space: nowrap; background: #fff; }
+.wk thead th.is-today { color: var(--navy); text-decoration: underline; }
+.wk .wk-name { position: sticky; left: 0; background: #fff; text-align: left; min-width: 104px; color: var(--navy); font-weight: 700; z-index: 1; }
+.wk-band td { font-weight: 700; font-variant-numeric: tabular-nums; }
+.wk-band .wk-name { font-weight: 600; color: var(--muted); }
+.b-short { background: var(--short-bg); color: var(--short); }
+.b-ok { color: var(--ok); }
+.b-none { color: var(--muted); }
+.wk-cell { padding: 2px; }
+.wk-btn { width: 100%; min-height: 48px; border: 1px solid transparent; border-radius: 8px; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 2px; cursor: pointer; }
+.wk-btn:hover { border-color: var(--control); }
+.wk-cell.on .wk-btn { border: 2px solid var(--gold); background: #FFFBF0; }
+.wk-shift { display: block; background: var(--navy); color: #fff; border-radius: 6px; padding: 1px 4px; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wk-shift.draft { background: #fff; color: var(--navy); border: 1px dashed var(--navy); }
+.wk-wish { font-size: 11px; color: var(--muted); }
+.wk-wish.ng { color: var(--short); }
+.wk-wish.pref { color: var(--navy); font-weight: 700; }
+.wk-me .wk-name, .wk-me td { background: #FFF8E6; }
+
+/* ---------- 月の表（管理者） ---------- */
+.mday { min-height: 78px; gap: 0; }
+.mday .m1 { font-size: 12px; font-weight: 700; }
+.mday .m2, .mday .m3 { font-size: 10px; color: var(--muted); line-height: 1.25; }
+.mday .m4 { font-size: 9px; background: var(--over-bg); color: var(--over); border-radius: 999px; padding: 0 4px; }
+.mday.m-short { border-color: #FDA29B; background: var(--short-bg); }
+.mday.m-short .m1 { color: var(--short); }
+.mday.m-ok .m1 { color: var(--ok); }
+
+/* ---------- 雛形 ---------- */
+.stepper-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.stp-name { display: flex; flex-direction: column; }
+.stepper { display: inline-flex; align-items: center; gap: 8px; }
+.stp-n { min-width: 2.2em; text-align: center; font-size: 20px; font-weight: 700; color: var(--navy); font-variant-numeric: tabular-nums; }
+.round-sm { width: 36px; height: 36px; font-size: 16px; }
+.pv { display: grid; grid-template-columns: repeat(24, minmax(22px, 1fr)); align-items: end; gap: 2px; min-width: 560px; height: 110px; border-bottom: 1px solid var(--line); padding-top: 6px; }
+.pv-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+.pv-n { font-size: 11px; font-weight: 700; color: var(--navy); }
+.pv-bar { width: 70%; background: var(--navy); border-radius: 3px 3px 0 0; border-top: 2px solid var(--gold); }
+.pv-h { font-size: 10px; color: var(--muted); }
+
+/* タイムライン: 休憩 */
+.tl-bar { position: absolute; }
+.tl-label { position: relative; z-index: 1; }
+.tl-break { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(255,255,255,.55), rgba(255,255,255,.55) 3px, transparent 3px, transparent 6px); }
+.tl-bar.draft .tl-break { background: repeating-linear-gradient(135deg, rgba(24,43,69,.25), rgba(24,43,69,.25) 3px, transparent 3px, transparent 6px); }
+.tl-bar.me { background: var(--gold); color: var(--navy); font-weight: 700; }
+.lg-break { background: repeating-linear-gradient(135deg, var(--navy), var(--navy) 2px, #fff 2px, #fff 4px); }

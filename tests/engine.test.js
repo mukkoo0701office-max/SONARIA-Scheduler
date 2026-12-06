@@ -117,11 +117,101 @@ test('仮配置案: 埋められない時間は不足のまま残す', () => {
   assert.deepEqual(E.shortages(req, added, D), [{ from: H(13), to: H(17), count: 1 }]);
 });
 
-test('仮配置案: 同じ人を1日8時間を超えて入れない（24時間店でも細切れに積み上げない）', () => {
+test('仮配置案: 同じ人を1日9時間（労働8時間＋休憩1時間）を超えて入れない', () => {
   const users = [{ id: 'flex', order: 0, homeLocationId: 's1' }, { id: 'b', order: 1, homeLocationId: 's1' }];
-  const av = { ['flex|' + D]: { status: 'preferred', ranges: [] }, ['b|' + D]: { status: 'available', ranges: [] } };
+  const av = { ['flex|' + D]: { status: 'available', ranges: [], }, ['b|' + D]: { status: 'available', ranges: [] } };
   const req = [{ from: 0, to: H(24), count: 1 }];
   const added = E.autoFill({ users, availability: av, assignments: [] }, 's1', D, req);
-  for (const id of ['flex', 'b']) assert.ok(E.minutesFor(added, id, [D]) <= H(8), id);
-  assert.equal(E.shortages(req, added, D).reduce((s, g) => s + g.to - g.from, 0), H(8));
+  for (const id of ['flex', 'b']) assert.ok(E.minutesFor(added, id, [D]) <= H(9), id);
+  assert.equal(E.shortages(req, added, D).reduce((s, g) => s + g.to - g.from, 0), H(6));
+  // 9時間の勤務には60分の休憩がまん中に入る
+  assert.ok(added.every((a) => E.breakCheck(a).ok));
+});
+
+test('仮配置案: 深夜帯（22:00〜翌09:00）の希望がある人は、0:00 をまたいで配置する', () => {
+  const users = [{ id: 'n', order: 0, homeLocationId: 's1' }];
+  const av = { ['n|' + D]: { status: 'available', ranges: [{ from: H(22), to: H(33) }] } };
+  const req = [{ from: H(22), to: H(24), count: 1 }];
+  const added = E.autoFill({ users, availability: av, assignments: [] }, 's1', D, req);
+  assert.equal(added.length, 1);
+  assert.deepEqual([added[0].from, added[0].to], [H(22), H(31)]);
+});
+
+test('スタンプ: 押すと足し、同じスタンプをもう一度押すと消える', () => {
+  const morning = [{ from: H(9), to: H(14) }];
+  const day = [{ from: H(14), to: H(18) }];
+  let r = E.applyStamp([], morning, false);
+  r = E.applyStamp(r, day, false);
+  assert.deepEqual(r, [{ from: H(9), to: H(18) }]); // 朝帯＋昼帯はつながる
+  r = E.applyStamp(r, morning, false);
+  assert.deepEqual(r, [{ from: H(14), to: H(18) }]); // 朝帯だけ取り消す
+});
+
+test('スタンプ: 希望度・高で押すと、その時間だけ希望度を上書きする', () => {
+  let r = E.applyStamp([], [{ from: H(9), to: H(18) }], false);
+  r = E.applyStamp(r, [{ from: H(14), to: H(18) }], true);
+  assert.deepEqual(r, [{ from: H(9), to: H(14) }, { from: H(14), to: H(18), pref: true }]);
+  const av = { ['a|' + D]: { status: 'available', ranges: r } };
+  assert.equal(E.availabilityFor(av, 'a', D, H(15), H(17)), 'preferred');
+  assert.equal(E.availabilityFor(av, 'a', D, H(10), H(17)), 'available');
+});
+
+test('必要人数: 深夜帯は開始日の22:00〜24:00と、翌日の0:00〜9:00に分けて数える（翌朝は前日の曜日の人数）', () => {
+  const bands = [{ id: 'morning', from: H(9), to: H(14) }, { id: 'overnight', from: H(22), to: H(33) }];
+  const tpl = { days: {} };
+  for (let w = 0; w < 7; w++) tpl.days[w] = { bands: { morning: 2, overnight: 1 }, extra: [] };
+  const mon = '2027-01-11'; // 月曜
+  tpl.days[0].bands.overnight = 3; // 日曜の深夜帯だけ3人
+  const req = E.buildRequirements(tpl, bands, mon);
+  assert.deepEqual(req, [
+    { from: H(9), to: H(14), count: 2 },
+    { from: H(22), to: H(24), count: 1 },
+    { from: 0, to: H(9), count: 3 }
+  ]);
+});
+
+test('帯の不足: 深夜帯は翌日の0:00〜9:00まで見て、いちばん足りない人数を返す', () => {
+  const band = { id: 'overnight', from: H(22), to: H(33) };
+  const req = [{ from: H(22), to: H(24), count: 1 }];
+  const reqNext = [{ from: 0, to: H(9), count: 2 }];
+  const asg = [{ userId: 'a', date: D, from: H(22), to: H(31) }];
+  const cov = E.coverage(req, asg, D);
+  const covNext = E.coverage(reqNext, asg, E.addDays(D, 1));
+  assert.deepEqual(E.bandShortage(cov, covNext, band), { short: 2, need: 2 }); // 7:00〜9:00 は0人
+});
+
+test('休憩: 6時間ちょうどは不要、6時間超は45分、8時間45分超は60分', () => {
+  assert.equal(E.requiredBreak(H(6)), 0);
+  assert.equal(E.requiredBreak(H(6) + 15), 45);
+  assert.equal(E.requiredBreak(H(8.75)), 45); // 労働8時間ちょうど
+  assert.equal(E.requiredBreak(H(9)), 60);
+});
+
+test('休憩: 予定休憩の不足・未設定・勤務時間外を警告する', () => {
+  const base = { date: D, from: H(9), to: H(18) };
+  assert.equal(E.breakCheck({ ...base, breaks: [{ from: H(13), to: H(14) }] }).reason, 'ok');
+  assert.equal(E.breakCheck({ ...base, breaks: [{ from: H(13), to: H(13.75) }] }).reason, 'short');
+  assert.equal(E.breakCheck({ ...base }).reason, 'missing');
+  assert.equal(E.breakCheck({ ...base, breaks: [{ from: H(18), to: H(19) }] }).reason, 'outside');
+  assert.equal(E.breakCheck({ date: D, from: H(9), to: H(14) }).reason, 'none');
+  assert.equal(E.breakCheck({ ...base, breaks: [{ from: H(13), to: H(14) }] }).labor, H(8));
+});
+
+test('仮配置案: 同じ人に続けて入れるときは、細切れにせず1つの勤務として延ばす', () => {
+  const users = [{ id: 'a', order: 0, homeLocationId: 's1' }];
+  const av = { ['a|' + D]: { status: 'available', ranges: [{ from: H(9), to: H(17) }] } };
+  // 9〜11 と 11〜14 で必要数が違う → 以前は 9〜11・11〜14 の2件に分かれていた
+  const req = [{ from: H(9), to: H(11), count: 1 }, { from: H(11), to: H(14), count: 1 }];
+  const added = E.autoFill({ users, availability: av, assignments: [] }, 's1', D, req);
+  assert.equal(added.length, 1);
+  assert.deepEqual([added[0].from, added[0].to], [H(9), H(14)]);
+});
+
+test('仮配置案: 前日の夜勤明け（翌3:00まで）の人を、続けて朝に入れない', () => {
+  const users = [{ id: 'a', order: 0, homeLocationId: 's1' }];
+  const av = { ['a|' + D]: { status: 'available', ranges: [] } };
+  const prev = [{ id: 'x', userId: 'a', locationId: 's1', date: E.addDays(D, -1), from: H(18), to: H(27), status: 'published' }];
+  const req = [{ from: H(3), to: H(9), count: 1 }];
+  const added = E.autoFill({ users, availability: av, assignments: prev }, 's1', D, req);
+  assert.equal(added.length, 0);
 });
