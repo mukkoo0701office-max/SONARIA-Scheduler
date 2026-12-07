@@ -2,7 +2,7 @@
  * SONARIA Scheduler — 判定エンジン（画面に依存しない純粋なロジック）
  *
  * 時刻は「その日の 0:00 からの分」で持つ。日跨ぎは 1440 を超える値で表す
- *   例: 22:00〜翌05:00 → from=1320, to=1740
+ *   例: 深夜帯 22:00〜翌09:00 → from=1320, to=1980（開始日を基準に持つ）
  * 日付は "YYYY-MM-DD"。タイムゾーンは店舗の設定（初期は Asia/Tokyo）で解釈する前提。
  * TODO: 夏時間のある地域は、日付＋分ではなく UTC の絶対時刻に変換して判定する。
  *
@@ -18,21 +18,25 @@
   // 不足判定は常に最小単位（15分）で行う（仕様 5: 最小単位の時刻で 必要数−配置数 を判定）
   var JUDGE_STEP = 15;
 
+  // ---------- 日付 ----------
   function addDays(date, n) {
     var d = new Date(date + 'T00:00:00Z');
     d.setUTCDate(d.getUTCDate() + n);
     return d.toISOString().slice(0, 10);
   }
-  function dayNumber(date) {
-    return Math.round(Date.parse(date + 'T00:00:00Z') / 86400000);
-  }
-  function weekday(date) {
-    return new Date(date + 'T00:00:00Z').getUTCDay();
-  }
+  function dayNumber(date) { return Math.round(Date.parse(date + 'T00:00:00Z') / 86400000); }
+  function weekday(date) { return new Date(date + 'T00:00:00Z').getUTCDay(); }
   function monthDates(ym) {
     var out = [];
     var d = ym + '-01';
     while (d.slice(0, 7) === ym) { out.push(d); d = addDays(d, 1); }
+    return out;
+  }
+  function weekDates(date) {
+    // 月曜はじまりの週
+    var start = addDays(date, -((weekday(date) + 6) % 7));
+    var out = [];
+    for (var i = 0; i < 7; i++) out.push(addDays(start, i));
     return out;
   }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -42,10 +46,63 @@
     var m = next ? min - DAY : min;
     return { next: next, text: pad(Math.floor(m / 60)) + ':' + pad(m % 60) };
   }
+
+  // ---------- 時間帯の計算 ----------
   function overlaps(a, b) { return a.from < b.to && b.from < a.to; }
   function absRange(item) {
     var base = dayNumber(item.date) * DAY;
     return { from: base + item.from, to: base + item.to };
+  }
+  function copyRange(r) { var c = { from: r.from, to: r.to }; if (r.pref) c.pref = true; return c; }
+
+  // 並べ替えて、重なる・接する区間をまとめる（希望度 pref が同じものだけ）
+  function normalize(ranges) {
+    var list = (ranges || []).filter(function (r) { return r.to > r.from; }).map(copyRange)
+      .sort(function (a, b) { return a.from - b.from || a.to - b.to; });
+    var out = [];
+    list.forEach(function (r) {
+      var last = out[out.length - 1];
+      if (last && !!last.pref === !!r.pref && r.from <= last.to) last.to = Math.max(last.to, r.to);
+      else out.push(r);
+    });
+    return out;
+  }
+  // ranges から cut の部分を取り除く
+  function subtract(ranges, cut) {
+    var out = [];
+    (ranges || []).forEach(function (r) {
+      var pieces = [copyRange(r)];
+      (cut || []).forEach(function (c) {
+        var next = [];
+        pieces.forEach(function (p) {
+          if (!overlaps(p, c)) { next.push(p); return; }
+          if (p.from < c.from) { var a = copyRange(p); a.to = c.from; next.push(a); }
+          if (p.to > c.to) { var b = copyRange(p); b.from = c.to; next.push(b); }
+        });
+        pieces = next;
+      });
+      out = out.concat(pieces);
+    });
+    return normalize(out);
+  }
+  // target のすべてが ranges に覆われているか（希望度は問わない）
+  function covers(ranges, target) {
+    var flat = normalize((ranges || []).map(function (r) { return { from: r.from, to: r.to }; }));
+    return (target || []).every(function (t) {
+      return flat.some(function (r) { return r.from <= t.from && r.to >= t.to; });
+    });
+  }
+  /*
+   * スタンプを押す
+   * - 押したスタンプの時間がすでに同じ希望度で全部入っていれば → その時間を消す（もう一度押すと取消）
+   * - それ以外 → その時間を、押した希望度で上書きして足す
+   */
+  function applyStamp(ranges, stamp, pref) {
+    var current = normalize(ranges);
+    var same = current.filter(function (r) { return !!r.pref === !!pref; });
+    if (covers(same, stamp)) return subtract(current, stamp);
+    var added = stamp.map(function (s) { var r = { from: s.from, to: s.to }; if (pref) r.pref = true; return r; });
+    return normalize(subtract(current, stamp).concat(added));
   }
 
   // 勤務（または希望）を、日付 date の時間軸（0〜1440）に写す。前日の日跨ぎ分も拾う
@@ -53,6 +110,37 @@
     if (item.date === date) return { from: item.from, to: Math.min(item.to, DAY) };
     if (item.to > DAY && item.date === addDays(date, -1)) return { from: Math.max(0, item.from - DAY), to: item.to - DAY };
     return null;
+  }
+
+  // ---------- 必要人数 ----------
+  /*
+   * 雛形から、日付 date の必要人数（0〜1440 の区間）を組み立てる
+   * tpl.days[曜日0-6] = { bands: { 帯ID: 人数 }, extra: [{from,to,count}] }
+   * 深夜帯のように 1440 を超える帯は、開始日の 22:00〜24:00 と、翌日の 0:00〜09:00 に分けて数える
+   * （翌日の 0:00〜09:00 の人数は、前日の曜日の設定を使う）
+   */
+  function buildRequirements(tpl, bands, date) {
+    if (!tpl || !tpl.days) return [];
+    var out = [];
+    function add(day, shift) {
+      var cfg = tpl.days[weekday(day)];
+      if (!cfg) return;
+      var list = [];
+      (bands || []).forEach(function (b) {
+        var c = cfg.bands && cfg.bands[b.id];
+        if (c > 0) list.push({ from: b.from, to: b.to, count: c });
+      });
+      (cfg.extra || []).forEach(function (x) { if (x.count > 0) list.push(x); });
+      list.forEach(function (r) {
+        var from = r.from - shift;
+        var to = Math.min(r.to - shift, DAY);
+        from = Math.max(0, from);
+        if (to > from) out.push({ from: from, to: to, count: r.count });
+      });
+    }
+    add(date, 0);
+    add(addDays(date, -1), DAY);
+    return out;
   }
 
   // 15分ごとの 必要数・配置数 を計算する
@@ -66,6 +154,7 @@
       var ax = onDayAxis(a, date);
       if (!ax) return;
       // 枠の一部だけ入っている勤務は、その枠の配置に数えない（15分単位で入力する前提）
+      // 仮: 休憩中の人数減はまだ数えない
       slots.forEach(function (s) { if (ax.from <= s.from && ax.to >= s.to) s.have += 1; });
     });
     return slots;
@@ -83,14 +172,32 @@
     });
     return out;
   }
-  function shortages(requirements, assignments, date) {
-    return mergeDiff(coverage(requirements, assignments, date), +1);
-  }
-  function overages(requirements, assignments, date) {
-    // 必要数 0 の時間帯にいる人も「過剰」に含める
-    return mergeDiff(coverage(requirements, assignments, date), -1);
+  function shortages(requirements, assignments, date) { return mergeDiff(coverage(requirements, assignments, date), +1); }
+  function overages(requirements, assignments, date) { return mergeDiff(coverage(requirements, assignments, date), -1); }
+
+  /*
+   * 帯（朝帯など）の中で、いちばん足りない人数
+   * cov: 開始日の coverage、covNext: 翌日の coverage（日跨ぎの帯のときだけ使う）
+   */
+  function bandShortage(cov, covNext, band) {
+    var worst = 0;
+    var need = 0;
+    function scan(slots, shift) {
+      if (!slots) return;
+      slots.forEach(function (s) {
+        var a = s.from + shift;
+        if (a >= band.from && a + JUDGE_STEP <= band.to) {
+          worst = Math.max(worst, s.need - s.have);
+          need = Math.max(need, s.need);
+        }
+      });
+    }
+    scan(cov, 0);
+    if (band.to > DAY) scan(covNext, DAY);
+    return { short: worst, need: need };
   }
 
+  // ---------- 重複・希望 ----------
   // 同じ人の、時間が重なる勤務（店舗を問わない）。ハード制約
   function conflictsFor(assignments, cand) {
     var r = absRange(cand);
@@ -101,8 +208,9 @@
 
   /*
    * 希望の状態を判定する
-   * availability: { "userId|date": { status, ranges:[{from,to}], reason } }
-   * status: available（勤務可能）/ preferred（優先希望）/ unavailable（勤務不可）
+   * availability: { "userId|date": { status, ranges:[{from,to,pref?}], reason } }
+   * status: available（勤務可能）/ unavailable（勤務不可）。ranges の pref:true は希望度・高
+   * 古いデータの status: preferred（日全体が希望度・高）も読める
    * 記録が無い日は unanswered（未回答）。未回答を勤務可能として扱わない（仕様 4）
    * 返り値: preferred / available / outside（希望時間の外）/ unanswered / unavailable
    */
@@ -118,23 +226,18 @@
         if (s.to <= 0) return;
         if (rec.status === 'unavailable') {
           if (overlaps(s, { from: from, to: to })) unavailable = true;
-        } else spans.push({ from: s.from, to: s.to, status: rec.status });
+        } else spans.push({ from: s.from, to: s.to, pref: rec.status === 'preferred' || !!r.pref });
       });
     }
     var own = availability[userId + '|' + date];
     if (own) answered = true;
     collect(own, 0);
-    // 前日の日跨ぎの希望（例: 前日 22:00〜翌05:00）
+    // 前日の日跨ぎの希望（例: 前日 22:00〜翌09:00）
     var prev = availability[userId + '|' + addDays(date, -1)];
     if (prev && prev.status !== 'unavailable') collect(prev, DAY);
-    // 翌日にはみ出す勤務は、翌日の勤務不可とも照合する
-    if (to > DAY) {
-      var next = availability[userId + '|' + addDays(date, 1)];
-      // 翌日の勤務可能の時間帯も、翌日の 00:00 以降を覆う希望としてつなげる
-      if (next) collect(next, -DAY);
-    }
+    // 翌日にはみ出す勤務は、翌日の勤務不可とも照合し、翌日の希望ともつなげる
+    if (to > DAY) collect(availability[userId + '|' + addDays(date, 1)], -DAY);
     if (unavailable) return 'unavailable';
-    // 連続する希望をつないでから、勤務時間を覆っているかを見る
     spans.sort(function (a, b) { return a.from - b.from; });
     var cursor = from;
     var preferred = true;
@@ -142,7 +245,7 @@
       var s = spans[i];
       if (s.from > cursor) break;
       if (s.to > cursor) {
-        if (s.status !== 'preferred') preferred = false;
+        if (!s.pref) preferred = false;
         cursor = s.to;
       }
     }
@@ -151,7 +254,58 @@
     return 'outside';
   }
 
-  // 期間内の配置時間（分）
+  // ---------- 休憩 ----------
+  /*
+   * 休憩の目安（日本の原則: 労働6時間超で45分以上、8時間超で60分以上）
+   * 労働時間 = 勤務枠の長さ − 休憩 なので、
+   *   枠 6:00 以下 → 0分、枠 6:00 超〜8:45 以下 → 45分、枠 8:45 超 → 60分
+   *   （例: 枠 8:45 で休憩45分 → 労働 8:00 ちょうど＝8時間「超」ではないので45分で足りる）
+   * 仮: 法令の例外・就業規則・最新の法改正は本番前に確認する（仕様 5「休憩表示」）
+   */
+  var BREAK_RULES = [{ over: 480, min: 60 }, { over: 360, min: 45 }];
+  function legalBreakFor(labor) {
+    for (var i = 0; i < BREAK_RULES.length; i++) if (labor > BREAK_RULES[i].over) return BREAK_RULES[i].min;
+    return 0;
+  }
+  function requiredBreak(duration) {
+    var candidates = [0].concat(BREAK_RULES.map(function (r) { return r.min; }).sort(function (a, b) { return a - b; }));
+    for (var i = 0; i < candidates.length; i++) {
+      if (legalBreakFor(duration - candidates[i]) <= candidates[i]) return candidates[i];
+    }
+    return candidates[candidates.length - 1];
+  }
+  function plannedBreakMinutes(a) {
+    return (a.breaks || []).reduce(function (s, b) { return s + Math.max(0, b.to - b.from); }, 0);
+  }
+  /*
+   * 勤務1件の休憩の確認
+   * 返り値: { duration, required, planned, labor, ok, reason }
+   *   reason: none（不要）/ ok / missing（予定休憩なし）/ short（予定休憩が足りない）/ outside（休憩が勤務時間の外）
+   */
+  function breakCheck(a) {
+    var duration = a.to - a.from;
+    var required = requiredBreak(duration);
+    var planned = plannedBreakMinutes(a);
+    var inside = (a.breaks || []).every(function (b) { return b.from > a.from && b.to < a.to; });
+    var labor = duration - planned;
+    var need = legalBreakFor(labor);
+    var reason = 'ok';
+    if (!inside) reason = 'outside';
+    else if (required === 0 && planned === 0) reason = 'none';
+    else if (planned === 0) reason = 'missing';
+    else if (planned < need) reason = 'short';
+    return { duration: duration, required: required, planned: planned, labor: labor, ok: reason === 'ok' || reason === 'none', reason: reason };
+  }
+  // 必要な休憩を、勤務のまん中あたりに置く（15分単位）
+  function defaultBreaks(from, to) {
+    var need = requiredBreak(to - from);
+    if (!need) return [];
+    var mid = Math.round(((from + to) / 2 - need / 2) / JUDGE_STEP) * JUDGE_STEP;
+    return [{ from: mid, to: mid + need }];
+  }
+
+  // ---------- 候補・仮配置 ----------
+  // 期間内の配置時間（分、勤務枠の長さ）
   function minutesFor(assignments, userId, dates) {
     var set = {};
     dates.forEach(function (d) { set[d] = true; });
@@ -159,20 +313,13 @@
       return a.userId === userId && set[a.date] ? sum + (a.to - a.from) : sum;
     }, 0);
   }
-  function weekDates(date) {
-    // 月曜はじまりの週
-    var start = addDays(date, -((weekday(date) + 6) % 7));
-    var out = [];
-    for (var i = 0; i < 7; i++) out.push(addDays(start, i));
-    return out;
-  }
 
   var RANK = { preferred: 0, available: 1, outside: 2, unanswered: 3, unavailable: 9 };
 
   /*
    * 空き枠に入れられる候補を並べる
    * ctx: { users, availability, assignments }
-   * users はその店舗に出勤できる人（所属＋応援可）に絞って渡す。user.home で所属店舗かどうかを示す
+   * users はその店舗に出勤できる人（所属＋応援可）に絞って渡す
    * 返り値: { ok: [...], excluded: [...] }
    */
   function candidates(ctx, locationId, date, from, to) {
@@ -183,13 +330,7 @@
       var probe = { id: '__probe', userId: u.id, date: date, from: from, to: to };
       var conflict = conflictsFor(ctx.assignments, probe);
       var status = availabilityFor(ctx.availability, u.id, date, from, to);
-      var row = {
-        user: u,
-        status: status,
-        home: u.homeLocationId === locationId,
-        weekMinutes: minutesFor(ctx.assignments, u.id, week),
-        conflict: conflict
-      };
+      var row = { user: u, status: status, home: u.homeLocationId === locationId, weekMinutes: minutesFor(ctx.assignments, u.id, week), conflict: conflict };
       if (conflict.length) { row.reason = 'conflict'; excluded.push(row); }
       else if (status === 'unavailable') { row.reason = 'unavailable'; excluded.push(row); }
       else ok.push(row);
@@ -200,19 +341,19 @@
     return { ok: ok, excluded: excluded };
   }
 
-  // 希望の時間帯のうち、区間 gap と重なる部分（前日の日跨ぎ分を含む）
+  // 希望の時間帯（開始日の軸。日跨ぎは 1440 を超えたまま）＋前日からはみ出した分
   function availableSpans(availability, userId, date) {
     var out = [];
     var own = availability[userId + '|' + date];
     if (own && own.status !== 'unavailable') {
       (own.ranges && own.ranges.length ? own.ranges : [{ from: 0, to: DAY }]).forEach(function (r) {
-        out.push({ from: r.from, to: Math.min(r.to, DAY), status: own.status });
+        out.push({ from: r.from, to: r.to, pref: own.status === 'preferred' || !!r.pref });
       });
     }
     var prev = availability[userId + '|' + addDays(date, -1)];
     if (prev && prev.status !== 'unavailable' && prev.ranges) {
       prev.ranges.forEach(function (r) {
-        if (r.to > DAY) out.push({ from: Math.max(0, r.from - DAY), to: r.to - DAY, status: prev.status });
+        if (r.to > DAY) out.push({ from: Math.max(0, r.from - DAY), to: r.to - DAY, pref: prev.status === 'preferred' || !!r.pref });
       });
     }
     return out;
@@ -220,50 +361,77 @@
 
   /*
    * 仮配置案（貪欲法）。確定ではなく、管理者が確認して直すための下書き
-   * - 勤務可能・優先希望の人だけを使う（未回答・時間外の人は入れない）
+   * - 勤務可能・希望度高の人だけを使う（未回答・時間外の人は入れない）
    * - 同一人物の重複配置はしない
    * - 1回の勤務は minLen 分以上
-   * - 週の配置が weekCap 分を超える人は使わない（ソフト上限）
-   * - 1日（その日に始まる勤務の合計、全店舗）は dayCap 分まで
-   * 仮: 法定の上限・休憩・勤務間隔はフェーズ3で法令テンプレートから判定する
+   * - 週の勤務枠が weekCap 分を超える人は使わない（ソフト上限）
+   * - 1日（その日に始まる勤務の合計、全店舗）は dayCap 分まで（初期 9時間＝労働8時間＋休憩1時間）
+   * - 本人のほかの勤務と minRest 分（初期 9時間）以上あける。つながる場合は1つの勤務として延ばす（細切れにしない）
+   * - 0:00 まで足りない時間帯は、希望が翌朝まで続く人なら翌日にまたいで入れる（深夜帯）
+   * - 必要な休憩を勤務のまん中に置く
+   * 仮: 勤務間隔・連勤・法定上限はフェーズ3で法令テンプレートから判定する
    * 返り値: 追加する勤務の配列（id は呼び出し側で振る）
    */
   function autoFill(ctx, locationId, date, requirements, opts) {
     opts = opts || {};
     var minLen = opts.minLen || 120;
     var weekCap = opts.weekCap || 40 * 60;
-    var dayCap = opts.dayCap || 8 * 60;
-    var all = (ctx.assignments || []).slice();
+    var dayCap = opts.dayCap || 9 * 60;
+    // 勤務と勤務の間に空ける時間（連続勤務・細切れ勤務を防ぐ）
+    var minRest = opts.minRest || 9 * 60;
+    var base = (ctx.assignments || []).slice();
     var added = [];
     var week = weekDates(date);
-    for (var guard = 0; guard < 200; guard++) {
-      var dayAssign = all.filter(function (a) { return a.locationId === locationId; });
-      var gaps = shortages(requirements, dayAssign, date);
+    function all() { return base.concat(added); }
+    for (var guard = 0; guard < 300; guard++) {
+      var current = all();
+      var gaps = shortages(requirements, current.filter(function (a) { return a.locationId === locationId; }), date);
       if (!gaps.length) break;
       var best = null;
       for (var g = 0; g < gaps.length && !best; g++) {
         var gap = gaps[g];
         ctx.users.forEach(function (u) {
-          if (minutesFor(all, u.id, week) >= weekCap) return;
-          var dayLeft = dayCap - minutesFor(all, u.id, [date]);
-          if (dayLeft <= 0) return;
+          if (minutesFor(current, u.id, week) >= weekCap) return;
+          var mine = current.filter(function (a) { return a.userId === u.id; });
           availableSpans(ctx.availability, u.id, date).forEach(function (s) {
             var from = Math.max(s.from, gap.from);
-            var to = Math.min(s.to, gap.to, from + dayLeft);
-            if (to - from < Math.min(minLen, gap.to - gap.from)) return;
-            if (availabilityFor(ctx.availability, u.id, date, from, to) === 'unavailable') return;
-            var probe = { id: '__probe', userId: u.id, date: date, from: from, to: to };
-            if (conflictsFor(all, probe).length) return;
-            var score = (to - from) * 10 + (s.status === 'preferred' ? 300 : 0) + (u.homeLocationId === locationId ? 200 : 0) - minutesFor(all, u.id, week) / 6;
-            if (!best || score > best.score) best = { score: score, userId: u.id, from: from, to: to };
+            var end = gap.to === DAY && s.to > DAY ? s.to : Math.min(s.to, gap.to);
+            if (end - from < Math.min(minLen, gap.to - gap.from)) return;
+            var probe = absRange({ date: date, from: from, to: end });
+            // 近くにある本人の勤務（休憩時間 minRest 未満の間隔）
+            var near = mine.filter(function (a) {
+              var r = absRange(a);
+              return r.from < probe.to + minRest && probe.from < r.to + minRest;
+            });
+            var plan = null;
+            if (!near.length) {
+              var dayLeft = dayCap - minutesFor(current, u.id, [date]);
+              var to = Math.min(end, from + dayLeft);
+              if (to - from >= Math.min(minLen, gap.to - gap.from)) plan = { from: from, to: to };
+            } else if (near.length === 1 && added.indexOf(near[0]) >= 0 && near[0].locationId === locationId) {
+              // この案で入れたばかりの勤務とつながるなら、その勤務を延ばす（1日 dayCap まで）
+              var a = near[0];
+              var r = absRange(a);
+              var room = dayCap - (a.to - a.from);
+              if (room > 0 && r.to === probe.from) plan = { extend: a, from: a.from, to: a.to + Math.min(end - from, room) };
+              else if (room > 0 && probe.to === r.from) plan = { extend: a, from: a.from - Math.min(end - from, room), to: a.to };
+            }
+            if (!plan) return;
+            var test = { id: plan.extend ? plan.extend.id || '__self' : '__probe', userId: u.id, date: plan.extend ? plan.extend.date : date, from: plan.from, to: plan.to };
+            if (availabilityFor(ctx.availability, u.id, test.date, test.from, test.to) === 'unavailable') return;
+            if (conflictsFor(current.filter(function (x) { return x !== plan.extend; }), test).length) return;
+            var gain = plan.extend ? (plan.to - plan.from) - (plan.extend.to - plan.extend.from) : plan.to - plan.from;
+            var score = Math.min(gain, gap.to - gap.from) * 10 + (s.pref ? 300 : 0) + (u.homeLocationId === locationId ? 200 : 0) + (plan.extend ? 150 : 0) - minutesFor(current, u.id, week) / 6;
+            if (!best || score > best.score) best = { score: score, userId: u.id, plan: plan };
           });
         });
       }
       if (!best) break;
-      var a = { userId: best.userId, locationId: locationId, date: date, from: best.from, to: best.to, status: 'draft' };
-      added.push(a);
-      all.push(a);
+      var p = best.plan;
+      if (p.extend) { p.extend.from = p.from; p.extend.to = p.to; }
+      else added.push({ userId: best.userId, locationId: locationId, date: date, from: p.from, to: p.to, status: 'draft' });
     }
+    added.forEach(function (a) { a.breaks = defaultBreaks(a.from, a.to); });
     return added;
   }
 
@@ -276,12 +444,21 @@
     weekDates: weekDates,
     splitTime: splitTime,
     overlaps: overlaps,
+    normalize: normalize,
+    subtract: subtract,
+    covers: covers,
+    applyStamp: applyStamp,
     onDayAxis: onDayAxis,
+    buildRequirements: buildRequirements,
     coverage: coverage,
     shortages: shortages,
     overages: overages,
+    bandShortage: bandShortage,
     conflictsFor: conflictsFor,
     availabilityFor: availabilityFor,
+    requiredBreak: requiredBreak,
+    breakCheck: breakCheck,
+    defaultBreaks: defaultBreaks,
     minutesFor: minutesFor,
     candidates: candidates,
     autoFill: autoFill

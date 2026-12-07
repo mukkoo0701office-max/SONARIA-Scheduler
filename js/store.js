@@ -3,17 +3,18 @@
  * 仮: 本番では Supabase（Postgres）に置き換える。画面からはこのファイルの関数だけを使う
  *
  * テスター: 「テスター1」〜「テスター100」（従業員）。管理者アカウントは別に用意する
+ * 店舗・時間帯はすき家型（24時間営業）を想定した初期値（docs/SHIFT_STAMP_AND_VIEWS_SPEC.md）
  */
 (function () {
   'use strict';
   var E = window.SchedEngine;
-  var KEY = 'sonaria-scheduler:v1';
+  var KEY = 'sonaria-scheduler:v2';
+  var VERSION = 2;
   var memory = null; // localStorage が使えないときの退避先
 
   function todayTokyo() {
     // 店舗のタイムゾーン（試作版は Asia/Tokyo 固定）で今日を決める
-    var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-    return parts.slice(0, 10);
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).slice(0, 10);
   }
   function shiftMonth(ym, n) {
     var y = Number(ym.slice(0, 4));
@@ -22,6 +23,7 @@
     m = ((m % 12) + 12) % 12;
     return y + '-' + (m < 9 ? '0' : '') + (m + 1);
   }
+  function clone(x) { return JSON.parse(JSON.stringify(x)); }
 
   // 再現できる乱数（同じテストデータになるように）
   function rng(seed) {
@@ -32,37 +34,53 @@
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
+  function h(x) { return Math.round(x * 60); }
+
+  // 管理者が配布する固定スタンプ（すき家初期プリセット）。「全時間帯」は店舗の募集範囲から作る
+  var STAMPS = [
+    { id: 'morning', name: { ja: '朝帯', en: 'Morning' }, short: { ja: '朝', en: 'M' }, from: h(9), to: h(14), enabled: true },
+    { id: 'daytime', name: { ja: '昼帯', en: 'Daytime' }, short: { ja: '昼', en: 'D' }, from: h(14), to: h(18), enabled: true },
+    { id: 'evening', name: { ja: '夜帯', en: 'Evening' }, short: { ja: '夜', en: 'E' }, from: h(18), to: h(22), enabled: true },
+    { id: 'overnight', name: { ja: '深夜帯', en: 'Overnight' }, short: { ja: '深', en: 'N' }, from: h(22), to: h(33), enabled: true }
+  ];
 
   var LOCATIONS = [
-    { id: 's1', name: { ja: '1号店（24時間）', en: 'Store 1 (24h)' }, tz: 'Asia/Tokyo' },
-    { id: 's2', name: { ja: '2号店', en: 'Store 2' }, tz: 'Asia/Tokyo' },
-    { id: 's3', name: { ja: '3号店', en: 'Store 3' }, tz: 'Asia/Tokyo' }
+    // window: 希望の募集範囲（「全時間帯」スタンプの時間）。開始日を基準に持つ
+    { id: 's1', name: { ja: '1号店（24時間）', en: 'Store 1 (24h)' }, tz: 'Asia/Tokyo', window: { from: h(9), to: h(33) } },
+    { id: 's2', name: { ja: '2号店（24時間）', en: 'Store 2 (24h)' }, tz: 'Asia/Tokyo', window: { from: h(9), to: h(33) } },
+    { id: 's3', name: { ja: '3号店（9時〜22時）', en: 'Store 3 (9:00-22:00)' }, tz: 'Asia/Tokyo', window: { from: h(9), to: h(22) } }
   ];
-  function h(x) { return Math.round(x * 60); }
-  var REQUIREMENTS = {
-    s1: {
-      weekday: [[0, 5, 1], [5, 10, 2], [10, 14, 4], [14, 17, 2], [17, 22, 4], [22, 24, 2]],
-      weekend: [[0, 5, 2], [5, 10, 2], [10, 14, 5], [14, 17, 3], [17, 22, 5], [22, 24, 2]]
-    },
-    s2: {
-      weekday: [[7, 11, 2], [11, 14, 4], [14, 17, 2], [17, 22, 4], [22, 24, 2]],
-      weekend: [[7, 11, 2], [11, 14, 5], [14, 17, 3], [17, 22, 5], [22, 24, 2]]
-    },
-    s3: {
-      weekday: [[10, 12, 2], [12, 14, 3], [14, 18, 2], [18, 22, 3], [22, 23, 1]],
-      weekend: [[10, 12, 2], [12, 14, 4], [14, 18, 3], [18, 22, 4], [22, 23, 1]]
-    }
-  };
-  function toRanges(list) { return list.map(function (r) { return { from: h(r[0]), to: h(r[1]), count: r[2] }; }); }
 
-  // 働き方のタイプ（テストデータ用）。時間は [開始, 終了]（24 を超えると翌日）
-  var TYPES = {
-    early: [[5, 12], [6, 13], [7, 14]],
-    day: [[9, 17], [10, 18], [10, 15], [11, 17]],
-    evening: [[17, 22], [17, 23], [18, 24]],
-    night: [[22, 29], [21, 29], [22, 30]],
-    flex: [[0, 24]]
+  // 雛形: 曜日（0=日〜6=土）ごとの、帯の人数＋細かい時間帯の追加人数
+  function makeDays(weekdayCfg, weekendCfg) {
+    var days = {};
+    for (var w = 0; w < 7; w++) days[w] = clone(w === 0 || w === 6 ? weekendCfg : weekdayCfg);
+    return days;
+  }
+  var HQ_TEMPLATE = {
+    name: { ja: '本部の雛形（すき家型）', en: 'Company template' },
+    days: makeDays(
+      { bands: { morning: 2, daytime: 2, evening: 3, overnight: 1 }, extra: [{ from: h(11), to: h(14), count: 1 }] },
+      { bands: { morning: 2, daytime: 3, evening: 3, overnight: 2 }, extra: [{ from: h(11), to: h(14), count: 1 }, { from: h(18), to: h(21), count: 1 }] }
+    )
   };
+
+  // 働き方のタイプ（テストデータ用）。押すスタンプの組み合わせ
+  var TYPES = {
+    morning: [['morning']],
+    dayfull: [['morning', 'daytime']],
+    afternoon: [['daytime', 'evening']],
+    evening: [['evening'], ['daytime', 'evening']],
+    night: [['overnight'], ['evening', 'overnight']],
+    all: [['all']]
+  };
+
+  // 本人用スタンプの初期値（仕様の例）。テスターが自由に書き換えられる
+  var PERSONAL_DEFAULTS = [
+    { name: '授業後', from: h(17), to: h(22), pref: false },
+    { name: '土日', from: h(9), to: h(18), pref: false },
+    { name: '短時間', from: h(10), to: h(14), pref: false }
+  ];
 
   function buildUsers() {
     var users = [];
@@ -92,41 +110,51 @@
   ];
 
   function typeOf(user, rand) {
-    // 24時間店の所属には夜勤の人を多めに
     var r = rand();
-    if (user.homeLocationId === 's1') return r < 0.22 ? 'night' : r < 0.36 ? 'early' : r < 0.62 ? 'day' : r < 0.88 ? 'evening' : 'flex';
-    return r < 0.2 ? 'early' : r < 0.55 ? 'day' : r < 0.9 ? 'evening' : 'flex';
+    if (user.homeLocationId !== 's3') return r < 0.2 ? 'night' : r < 0.36 ? 'morning' : r < 0.55 ? 'dayfull' : r < 0.7 ? 'afternoon' : r < 0.92 ? 'evening' : 'all';
+    return r < 0.25 ? 'morning' : r < 0.5 ? 'dayfull' : r < 0.65 ? 'afternoon' : r < 0.92 ? 'evening' : 'all';
+  }
+
+  // スタンプ ID の並びから、希望の時間帯を作る
+  function stampRanges(state, ids, locationId) {
+    var list = [];
+    ids.forEach(function (id) {
+      if (id === 'all') { var loc = locationById(state, locationId); list.push({ from: loc.window.from, to: loc.window.to }); return; }
+      var s = state.settings.stamps.filter(function (x) { return x.id === id; })[0];
+      if (s) list.push({ from: s.from, to: s.to });
+    });
+    return list;
   }
 
   function seedAvailability(state, users, ym, rand, skipUsers) {
     var dates = E.monthDates(ym);
     users.forEach(function (u) {
       if (skipUsers[u.id]) return;
-      var type = u._type;
-      var choices = TYPES[type];
-      if (type === 'night' && u.homeLocationId !== 's1') choices = TYPES.evening;
-      var base = choices[Math.floor(rand() * choices.length)];
+      var choices = TYPES[u._type];
+      var ids = choices[Math.floor(rand() * choices.length)];
       dates.forEach(function (d) {
         var r = rand();
         var rec = null;
         if (r < 0.14) rec = { status: 'unavailable', ranges: [] };
         else if (r < 0.66) {
-          var range = { from: h(base[0]), to: h(base[1]) };
-          if (type === 'flex') range = null;
-          rec = { status: rand() < 0.22 ? 'preferred' : 'available', ranges: range ? [range] : [] };
+          var ranges = E.applyStamp([], stampRanges(state, ids, u.homeLocationId), rand() < 0.22);
+          rec = { status: 'available', ranges: ranges };
         }
         // それ以外は未回答
         if (rec) state.availability[u.id + '|' + d] = rec;
       });
-      state.submissions[u.id + '|' + ym] = { submittedAt: ym === state.currentMonth ? E.addDays(ym + '-01', -12) : E.addDays(state.today, -1), targetDays: 12 + Math.floor(rand() * 10), targetHours: 15 + Math.floor(rand() * 20) };
+      state.submissions[u.id + '|' + ym] = {
+        submittedAt: ym === state.currentMonth ? E.addDays(ym + '-01', -12) : E.addDays(state.today, -1),
+        targetDays: 12 + Math.floor(rand() * 10),
+        targetHours: 15 + Math.floor(rand() * 20)
+      };
     });
   }
 
+  function locationById(state, id) { return state.locations.filter(function (l) { return l.id === id; })[0]; }
+  function enabledStamps(state) { return state.settings.stamps.filter(function (s) { return s.enabled; }); }
   function requirementsFor(state, locationId, date) {
-    var tpl = state.requirements[locationId];
-    if (!tpl) return [];
-    var wd = E.weekday(date);
-    return (wd === 0 || wd === 6) ? tpl.weekend : tpl.weekday;
+    return E.buildRequirements(state.templates[locationId], enabledStamps(state), date);
   }
   function usersForLocation(state, locationId) {
     return state.users.filter(function (u) {
@@ -138,36 +166,47 @@
     var today = todayTokyo();
     var cur = today.slice(0, 7);
     var next = shiftMonth(cur, 1);
-    var rand = rng(20261206);
+    var rand = rng(20261207);
     var users = buildUsers();
     users.forEach(function (u) { u._type = typeOf(u, rand); });
     var state = {
-      version: 1,
+      version: VERSION,
       rev: 1,
       today: today,
       currentMonth: cur,
-      locations: LOCATIONS,
+      locations: clone(LOCATIONS),
       users: users.concat(ADMINS),
       availability: {},
       submissions: {},
       periods: {},
-      requirements: {},
+      templates: { hq: clone(HQ_TEMPLATE) },
+      personalStamps: {},
       assignments: [],
       requests: [],
       audit: [],
       nextId: 1,
-      settings: { step: 30 }
+      settings: { step: 30, stamps: clone(STAMPS), stampsVersion: 1 }
     };
-    Object.keys(REQUIREMENTS).forEach(function (k) {
-      state.requirements[k] = { weekday: toRanges(REQUIREMENTS[k].weekday), weekend: toRanges(REQUIREMENTS[k].weekend) };
-    });
+    // 店舗の雛形は本部の雛形を複製して、差分だけ変えた状態にしておく
+    state.templates.s1 = { copiedFrom: 'hq', days: clone(HQ_TEMPLATE.days) };
+    state.templates.s2 = { copiedFrom: 'hq', days: clone(HQ_TEMPLATE.days) };
+    state.templates.s2.days[0].bands.overnight = 1;
+    state.templates.s2.days[6].bands.overnight = 1;
+    state.templates.s3 = { copiedFrom: 'hq', days: clone(HQ_TEMPLATE.days) };
+    for (var w = 0; w < 7; w++) {
+      state.templates.s3.days[w].bands.overnight = 0;
+      state.templates.s3.days[w].bands.evening = 2;
+      state.templates.s3.days[w].extra = [];
+    }
+    users.forEach(function (u) { state.personalStamps[u.id] = clone(PERSONAL_DEFAULTS); });
+
     state.periods[cur] = { deadline: E.addDays(cur + '-01', -10) };
     // 来月分の締切は今月20日。ただし試しやすいよう、今日から7日未満なら7日後にする
     var dl = cur + '-20';
     if (dl < E.addDays(today, 7)) dl = E.addDays(today, 7);
     state.periods[next] = { deadline: dl };
 
-    // 今月: 全員提出済み → 仮配置案で埋めて公開済み（従業員の画面に確定勤務が出るように）
+    // 今月: 全員提出済み → 仮配置案で埋めて公開済み
     seedAvailability(state, users, cur, rand, {});
     // 来月: 15名を未提出にする
     var skip = {};
@@ -205,7 +244,7 @@
     KEY: KEY,
     load: function () {
       var s = read();
-      if (!s || s.version !== 1) { s = seed(); write(s); }
+      if (!s || s.version !== VERSION) { s = seed(); write(s); }
       s.today = todayTokyo();
       return s;
     },
@@ -230,8 +269,12 @@
     newId: function (state) { return 'as' + state.nextId++; },
     requirementsFor: requirementsFor,
     usersForLocation: usersForLocation,
+    enabledStamps: enabledStamps,
+    stampRanges: stampRanges,
+    locationById: locationById,
     shiftMonth: shiftMonth,
-    todayTokyo: todayTokyo
+    todayTokyo: todayTokyo,
+    clone: clone
   };
   window.SchedStore = Store;
 })();

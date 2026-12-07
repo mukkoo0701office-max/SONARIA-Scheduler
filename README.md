@@ -1,6 +1,8 @@
 # SONARIA Scheduler（試作版）
 
-多言語対応の汎用スケジューラ。構想は [docs/PRODUCT_CONCEPT_v1.md](docs/PRODUCT_CONCEPT_v1.md)、実装状況は [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)。
+多言語対応の汎用スケジューラ。構想は [docs/PRODUCT_CONCEPT_v1.md](docs/PRODUCT_CONCEPT_v1.md)、すき家型の画面仕様は [docs/SHIFT_STAMP_AND_VIEWS_SPEC.md](docs/SHIFT_STAMP_AND_VIEWS_SPEC.md)、実装状況は [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)。
+
+公開版: https://mukkoo0701office-max.github.io/SONARIA-Scheduler/
 
 ## 動かし方
 
@@ -17,7 +19,7 @@
 | 1号店 店長／2号店 店長／3号店 店長 | 店舗管理者 | 自分の店舗だけ |
 | テスター1〜テスター100 | 従業員 | 勤務希望の提出、確定勤務の確認 |
 
-テスターの所属: テスター1〜40 は 1号店（24時間）、41〜70 は 2号店、71〜100 は 3号店。5の倍数のテスターは隣の店舗へ応援に入れます。
+テスターの所属: テスター1〜40 は 1号店（24時間）、41〜70 は 2号店（24時間）、71〜100 は 3号店（9時〜22時）。5の倍数のテスターは隣の店舗へ応援に入れます。
 
 テストデータの中身:
 - 今月: 全員が希望を提出済み。仮配置案で埋めて公開済み（急な欠員の想定で、ごく一部は空けてある）
