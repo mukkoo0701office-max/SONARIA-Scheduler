@@ -131,7 +131,8 @@
     return users;
   }
   var ADMINS = [
-    { id: 'a_corp', order: 0, name: '企業管理者', role: 'corp', locationIds: ['s1', 's2', 's3'] },
+    // GM: 全店舗の上の責任者（ヘルプ要請に対応する）。店長: 自分の店舗だけ
+    { id: 'a_corp', order: 0, name: 'GM', role: 'corp', locationIds: ['s1', 's2', 's3'] },
     { id: 'a_s1', order: 0, name: '1号店 店長', role: 'store', locationIds: ['s1'] },
     { id: 'a_s2', order: 0, name: '2号店 店長', role: 'store', locationIds: ['s2'] },
     { id: 'a_s3', order: 0, name: '3号店 店長', role: 'store', locationIds: ['s3'] }
@@ -174,6 +175,23 @@
   function openPeriod(state, locationId) {
     var l = locationById(state, locationId);
     return E.openPeriod(l.wishUnit, l.leadDays, state.today);
+  }
+  // 仮配置案の週の上限: 本人の「希望時間（週）」（休憩を含む勤務枠で数えるため1割ほど余裕を持たせる）
+  function capFor(state) {
+    return function (u) {
+      var p = state.profiles[u.id];
+      return p && p.weekHours ? Math.round(p.weekHours * 60 * 1.1) : null;
+    };
+  }
+  // ヘルプに出してよいか（本人の設定）。返り値: null=出せる / 'no'=受けない設定 / 'limit'=今月の上限に達した
+  function helpBlocked(state, userId, date) {
+    var p = state.profiles[userId] || {};
+    if (p.helpPref === 'no') return 'no';
+    if (p.helpPref === 'limited') {
+      var used = state.assignments.filter(function (a) { return a.userId === userId && a.help && a.date.slice(0, 7) === date.slice(0, 7); }).length;
+      if (used >= (p.helpMax || 0)) return 'limit';
+    }
+    return null;
   }
   function deadlineOf(state, locationId, p) { return E.periodDeadline(p, locationById(state, locationId).leadDays); }
   /*
@@ -220,6 +238,7 @@
       requests: [],
       messages: [],
       helpRequests: [],
+      fixedPatterns: [],
       audit: [],
       nextId: 1,
       settings: { step: 30, stamps: clone(STAMPS), stampsVersion: 1, allColor: 'teal', personalColor: 'pink' }
@@ -243,7 +262,12 @@
 
     users.forEach(function (u) {
       state.personalStamps[u.id] = clone(PERSONAL_DEFAULTS);
-      state.profiles[u.id] = { monthDays: 12 + Math.floor(rand() * 8), monthHours: 60 + Math.floor(rand() * 40), weekDays: 3 + Math.floor(rand() * 3), weekHours: 15 + Math.floor(rand() * 15) };
+      // helpPref: ヘルプ（他店舗）を ok=受ける / limited=月 helpMax 回まで / no=受けない（本人が個人設定で決める）
+      var hr = rand();
+      state.profiles[u.id] = {
+        monthDays: 12 + Math.floor(rand() * 8), monthHours: 60 + Math.floor(rand() * 40), weekDays: 3 + Math.floor(rand() * 3), weekHours: 15 + Math.floor(rand() * 15),
+        helpPref: hr < 0.12 ? 'no' : hr < 0.24 ? 'limited' : 'ok', helpMax: hr >= 0.12 && hr < 0.24 ? 2 : null, fixedRequest: null
+      };
     });
 
     // 希望: 今月と来月の全日（未提出の人は、受付中の期間から先を空ける）
@@ -269,6 +293,15 @@
         p = E.shiftPeriod(p, 1);
       }
     });
+    // 固定シフトの例: 各店舗2名ずつ（承認済み）。1号店の1名は申請中
+    ['s1', 's2', 's3'].forEach(function (loc, li) {
+      var staff = users.filter(function (u) { return u.homeLocationId === loc; });
+      [[staff[0], [1, 3, 5], h(9), h(14)], [staff[1], [2, 4], h(17), h(22)]].forEach(function (x, k) {
+        state.fixedPatterns.push({ id: 'fx' + li + k, userId: x[0].id, locationId: loc, days: x[1], from: x[2], to: x[3] });
+      });
+    });
+    var req0 = users.filter(function (u) { return u.homeLocationId === 's1'; })[2];
+    state.profiles[req0.id].fixedRequest = { days: [6, 0], from: h(9), to: h(18), note: '土日は固定で入りたいです', status: 'pending', at: today };
     users.forEach(function (u) { delete u._type; });
 
     // ヘルプ依頼の例: 3号店が、受付中の期間の最初の土曜 18:00〜22:00 に1名を1号店・2号店へ依頼（スタッフにも募集）
@@ -281,8 +314,14 @@
     E.monthDates(cur).forEach(function (d) {
       state.locations.forEach(function (loc) {
         if (d >= openPeriod(state, loc.id).start) return;
+        // 固定シフトを先に入れてから、残りを仮配置案で埋める
+        E.expandFixed(state.fixedPatterns.filter(function (p) { return p.locationId === loc.id; }), [d], state.availability, state.assignments).add.forEach(function (a) {
+          a.id = 'as' + state.nextId++;
+          a.status = 'published';
+          state.assignments.push(a);
+        });
         var ctx = { users: usersForLocation(state, loc.id), availability: state.availability, assignments: state.assignments };
-        E.autoFill(ctx, loc.id, d, requirementsFor(state, loc.id, d)).forEach(function (a) {
+        E.autoFill(ctx, loc.id, d, requirementsFor(state, loc.id, d), { capFor: capFor(state) }).forEach(function (a) {
           // 欠員の表示を試せるよう、ごく一部は配置しないでおく（急な欠員の想定）
           if (rand() < 0.05) return;
           a.id = 'as' + state.nextId++;
@@ -314,6 +353,8 @@
       if (!s || s.version !== VERSION) { s = seed(); write(s); }
       // 後から足した項目（テストデータを作り直さずに使えるように）
       if (!s.helpRequests) s.helpRequests = [];
+      if (!s.fixedPatterns) s.fixedPatterns = [];
+      s.users.forEach(function (u) { if (u.id === 'a_corp' && u.name === '企業管理者') u.name = 'GM'; });
       s.today = todayTokyo();
       return s;
     },
@@ -345,6 +386,8 @@
     openPeriod: openPeriod,
     deadlineOf: deadlineOf,
     submissionFor: submissionFor,
+    capFor: capFor,
+    helpBlocked: helpBlocked,
     shiftMonth: shiftMonth,
     todayTokyo: todayTokyo,
     clone: clone

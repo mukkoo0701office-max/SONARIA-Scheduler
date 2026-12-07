@@ -31,7 +31,7 @@
   }
   function resetAdm() {
     ui.adm = {
-      tab: 'make', view: 'week', loc: null, date: null, gap: null, replacing: null, editing: null, editDraft: null,
+      tab: 'tasks', view: 'week', loc: null, date: null, gap: null, replacing: null, editing: null, editDraft: null,
       cell: null, cellRange: null, onlyActive: true, onlyShort: false, overviewWeek: null,
       tplTarget: null, tplDay: 1, tplDraft: null, tplApply: {}, stampsDraft: null,
       makePeriod: null, makeLoc: null, unitDraft: null, mkClear: false, ovDraft: null,
@@ -194,7 +194,7 @@
       html += '<div class="notice" role="status"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDate(m.at.slice(0, 10)))) + '</p><p class="notice-text">' + esc(m.text) + '</p>' +
         '<button type="button" class="btn btn-sm" data-act="msgread" data-id="' + m.id + '">' + esc(t('markRead')) + '</button></div>';
     });
-    if (ui.emp.tab === 'wish') html += staffHelpCard(me) + wishView(me);
+    if (ui.emp.tab === 'wish') html += wishView(me);
     else if (ui.emp.tab === 'mine') html += mineView(me);
     else if (ui.emp.tab === 'store') html += staffStoreView(me);
     else html += settingsView(me);
@@ -450,6 +450,30 @@
       '<h3 class="h3">' + esc(t('perWeek')) + '</h3><div class="grid2">' + num('weekDays', t('targetDaysWeek'), 7) + num('weekHours', t('targetHours'), 80) + '</div>' +
       '<p class="muted small">' + esc(t('targetHelp')) + '</p></section>';
 
+    // ヘルプ（ほかの店舗）を受けるか（本人が決める。GM はこの設定に従ってヘルプを送る）
+    var hp = prof.helpPref || 'ok';
+    html += '<section class="card"><h2 class="h2">' + esc(t('helpPrefTitle')) + '</h2><p class="muted small">' + esc(t('helpPrefHelp')) + '</p>' +
+      '<div class="seg seg-sm seg-wrap">' + chip(hp === 'ok', 'hpref', 'ok', esc(t('helpPrefOk'))) + chip(hp === 'limited', 'hpref', 'limited', esc(t('helpPrefLimited'))) + chip(hp === 'no', 'hpref', 'no', esc(t('helpPrefNo'))) + '</div>' +
+      (hp === 'limited' ? '<div class="range-row"><span class="lbl-inline">' + esc(t('helpMaxLabel')) + '</span>' + sel('', 'data-act="hmax" aria-label="' + esc(t('helpMaxLabel')) + '"', [1, 2, 3, 4, 6, 8].map(function (n) { return '<option value="' + n + '"' + (n === (prof.helpMax || 2) ? ' selected' : '') + '>' + esc(t('timesPerMonth', n)) + '</option>'; }).join('')) + '</div>' : '') +
+      '</section>';
+
+    // 固定シフトの希望（申請 → 店長・GM が承認すると、シフト作成で先に入る）
+    var myPats = (S.fixedPatterns || []).filter(function (p) { return p.userId === me.id; });
+    var fq = prof.fixedRequest;
+    var fd = ui.emp.fixedDraft || (ui.emp.fixedDraft = fq && fq.status === 'pending' ? { days: fq.days.slice(), from: fq.from, to: fq.to, note: fq.note || '' } : { days: [], from: 540, to: 840, note: '' });
+    html += '<section class="card" id="fixedwish"><h2 class="h2">📌 ' + esc(t('fixedWishTitle')) + '</h2><p class="muted small">' + esc(t('fixedWishHelp')) + '</p>' +
+      (myPats.length ? '<p>' + esc(t('fixedNow')) + '：' + myPats.map(function (p) { return '<span class="tag tag-fixedpat">' + esc(fixedText(p)) + '</span>'; }).join(' ') + '</p>' : '') +
+      (fq ? '<p class="small"><span class="tag ' + (fq.status === 'approved' ? 'tag-fixed' : fq.status === 'rejected' ? '' : 'tag-draft') + '">' + esc(t('fixedStatus_' + fq.status)) + '</span> ' + esc(fixedText(fq)) + '</p>' : '') +
+      '<div class="chips">' + WEEK_ORDER.map(function (w) {
+        var on = fd.days.indexOf(w) >= 0;
+        return '<button type="button" class="chip chip-sm' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="fqday" data-v="' + w + '">' + esc(wdName(w)) + '</button>';
+      }).join('') + '</div><div class="range-row">' +
+      sel('', 'data-act="fqf" aria-label="' + esc(t('from')) + '"', timeOptions(fd.from, 0, FROM_MAX)) + '〜' + sel('', 'data-act="fqt" aria-label="' + esc(t('to')) + '"', timeOptions(fd.to, 30, TO_MAX)) + '</div>' +
+      '<label class="lbl" for="fqnote">' + esc(t('helpNote')) + '</label><textarea id="fqnote" class="inp" rows="2" data-act="fqnote" placeholder="' + esc(t('fixedNotePh')) + '">' + esc(fd.note) + '</textarea>' +
+      (fd.to <= fd.from ? '<p class="err">' + esc(t('errRange')) + '</p>' : '') +
+      '<div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-act="fqsend"' + (fd.days.length && fd.to > fd.from ? '' : ' disabled') + '>' + esc(fq && fq.status === 'pending' ? t('fixedResend') : t('fixedSend')) + '</button>' +
+      (fq && fq.status === 'pending' ? '<button type="button" class="btn btn-ghost btn-sm" data-act="fqcancel">' + esc(t('fixedCancel')) + '</button>' : '') + '</div></section>';
+
     // 所属店舗（閲覧のみ）
     html += '<section class="card"><h2 class="h2">' + esc(t('homeStoreTitle')) + '</h2>' +
       '<p class="big">' + esc(locName(me.homeLocationId)) + '</p>' +
@@ -600,7 +624,7 @@
         var items = list.filter(function (a) { return a.userId === u.id && a.date === d; });
         var inner = items.map(function (a) {
           var bc = E.breakCheck(a);
-          return '<span class="wk-shift' + (a.status === 'draft' ? ' draft' : '') + '">' + esc(rangeText(a.from, a.to)) + (!bc.ok && !opts.readOnly ? ' ⚠' : '') + '</span>';
+          return '<span class="wk-shift' + (a.status === 'draft' ? ' draft' : '') + '">' + (a.fixed ? '📌' : '') + esc(rangeText(a.from, a.to)) + (!bc.ok && !opts.readOnly ? ' ⚠' : '') + '</span>';
         }).join('');
         if (!opts.readOnly) {
           // ほかの店舗の勤務（店名は出さず「他店」とだけ。重なりを避けるために必要な情報）
@@ -641,7 +665,8 @@
     if (!ui.adm.loc || me.locationIds.indexOf(ui.adm.loc) < 0) ui.adm.loc = locs[0].id;
     if (!ui.adm.date) ui.adm.date = S.today;
     // 店長（1店舗だけ）には店舗横断を出さない
-    var tabs = [['make', 'tabMake'], ['shifts', 'tabShifts'], ['subs', 'tabSubmissions'], ['help', 'tabHelp']];
+    var nTasks = tasksFor(me).length;
+    var tabs = [['tasks', 'tabTasks', nTasks], ['make', 'tabMake'], ['shifts', 'tabShifts'], ['subs', 'tabSubmissions'], ['help', 'tabHelp']];
     if (locs.length > 1) tabs.push(['overview', 'tabOverview']);
     tabs.push(['tpl', 'tabTemplates'], ['staff', 'tabStaff']);
     if (me.role === 'corp') tabs.push(['stamps', 'tabStamps']);
@@ -650,7 +675,8 @@
       var on = ui.adm.tab === x[0];
       return '<button type="button" class="tab' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="tab" data-v="' + x[0] + '">' + esc(t(x[1])) + '</button>';
     }).join('') + '</nav>';
-    if (ui.adm.tab === 'make') html += makeView(me, locs);
+    if (ui.adm.tab === 'tasks') html += tasksView(me);
+    else if (ui.adm.tab === 'make') html += makeView(me, locs);
     else if (ui.adm.tab === 'shifts') html += shiftsView(me, locs);
     else if (ui.adm.tab === 'staff') html += staffView(me, locs);
     else if (ui.adm.tab === 'help') html += helpView(me, locs);
@@ -1104,9 +1130,19 @@
       '<p class="muted">' + esc(t('deadline', fmtDate(deadline))) + (S.today > deadline ? '（' + esc(t('closed')) + '）' : '') + '</p>' +
       (done.length < staff.length ? '<button type="button" class="btn" data-act="goremind">' + esc(t('mkRemind', staff.length - done.length)) + '</button>' : '<p class="ok-line">' + esc(t('everyoneSubmitted')) + '</p>') + '</section>';
 
+    // 固定シフト（先に入れる）
+    var pats = (S.fixedPatterns || []).filter(function (fp) { return fp.locationId === loc; });
+    var fr = ui.adm.fixedResult && ui.adm.fixedResult.key === loc + p.id ? ui.adm.fixedResult : null;
+    html += '<section class="card"><h2 class="h2"><span class="step">📌</span>' + esc(t('mkFixed')) + '</h2>' +
+      '<p class="muted small">' + esc(t('mkFixedHelp')) + '</p>' +
+      (pats.length ? '<ul class="list">' + pats.map(function (fp) { return '<li><span class="li-name">' + esc(userById(fp.userId).name) + '</span><span class="tnum">' + esc(fixedText(fp)) + '</span></li>'; }).join('') + '</ul>' : '<p class="muted">' + esc(t('fixedNoneStore')) + '</p>') +
+      (fr ? '<p class="' + (fr.skipped.length ? 'warn' : 'ok-line') + ' small">' + esc(t('mkFixedResult', fr.added, fr.skipped.length)) + '</p>' +
+        (fr.skipped.length ? '<ul class="list">' + fr.skipped.slice(0, 10).map(function (k) { return '<li><span class="li-date">' + esc(fmtDate(k.date)) + '</span><span>' + esc(userById(k.userId).name) + '</span><span class="muted small">' + esc(k.reason === 'unavailable' ? t('exUnavailable') : t('exConflict')) + '</span></li>'; }).join('') + '</ul>' : '') : '') +
+      (pats.length ? '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="mkfixed">' + esc(t('mkFixedBtn', periodLabel(p))) + '</button></div>' : '') + '</section>';
+
     // 2. 仮配置案
     html += '<section class="card"><h2 class="h2"><span class="step">2</span>' + esc(t('mkDraft')) + '</h2>' +
-      '<p class="muted small">' + esc(t('mkDraftHelp')) + '</p>' +
+      '<p class="muted small">' + esc(t('mkDraftHelp')) + ' ' + esc(t('mkDraftCapNote')) + '</p>' +
       '<label class="check"><input type="checkbox" data-act="mkclear"' + (ui.adm.mkClear ? ' checked' : '') + '> ' + esc(t('mkClearDrafts', drafts.length)) + '</label>' +
       '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="mkauto">' + esc(t('mkDraftBtn', periodLabel(p))) + '</button></div></section>';
 
@@ -1173,6 +1209,37 @@
     return html + '</section>';
   }
 
+  // 固定シフトの表示（例: 月・水・金 09:00〜14:00）
+  function fixedText(f) { return WEEK_ORDER.filter(function (w) { return f.days.indexOf(w) >= 0; }).map(wdName).join('・') + ' ' + rangeText(f.from, f.to); }
+  function helpPrefText(prof) {
+    return prof.helpPref === 'no' ? t('helpPrefNo') : prof.helpPref === 'limited' ? t('helpPrefLimitedN', prof.helpMax || 0) : t('helpPrefOk');
+  }
+  // スタッフの行の2段目: 固定シフト・ヘルプの設定
+  function staffExtras(u) {
+    var prof = S.profiles[u.id] || {};
+    var pats = (S.fixedPatterns || []).filter(function (p) { return p.userId === u.id; });
+    var fe = ui.adm.fixedEdit;
+    var html = '<div class="staff-extra"><span class="small">📌 ' + (pats.length ? pats.map(function (p) { return '<span class="tag tag-fixedpat">' + esc(fixedText(p)) + '</span>'; }).join(' ') : '<span class="muted">' + esc(t('fixedNone')) + '</span>') + '</span>' +
+      '<span class="small ' + (prof.helpPref === 'no' ? 'warn' : 'muted') + '">' + esc(t('helpPrefLabel') + ': ' + helpPrefText(prof)) + '</span>' +
+      '<button type="button" class="btn btn-sm btn-ghost" data-act="fxedit" data-uid="' + u.id + '">' + esc(t('fixedEdit')) + '</button></div>';
+    if (fe && fe.uid === u.id) {
+      html += '<div class="sub-panel fixed-editor"><p class="lbl">' + esc(t('fixedEditTitle', u.name)) + '</p>';
+      pats.forEach(function (p) {
+        html += '<p class="small">' + esc(fixedText(p)) + ' <button type="button" class="btn btn-sm btn-ghost" data-act="fxdel" data-id="' + p.id + '">' + esc(t('removeRange')) + '</button></p>';
+      });
+      html += '<div class="chips">' + WEEK_ORDER.map(function (w) {
+        var on = fe.days.indexOf(w) >= 0;
+        return '<button type="button" class="chip chip-sm' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="fxday" data-v="' + w + '">' + esc(wdName(w)) + '</button>';
+      }).join('') + '</div><div class="range-row">' +
+        sel('', 'data-act="fxf" aria-label="' + esc(t('from')) + '"', timeOptions(fe.from, 0, FROM_MAX)) + '〜' + sel('', 'data-act="fxt" aria-label="' + esc(t('to')) + '"', timeOptions(fe.to, 30, TO_MAX)) + '</div>' +
+        (fe.to <= fe.from ? '<p class="err">' + esc(t('errRange')) + '</p>' : '') +
+        '<p class="muted small">' + esc(t('fixedEditHelp')) + '</p>' +
+        '<div class="btn-row"><button type="button" class="btn btn-sm btn-primary" data-act="fxsave"' + (fe.days.length && fe.to > fe.from ? '' : ' disabled') + '>' + esc(t('fixedAdd')) + '</button>' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-act="fxclose">' + esc(t('close')) + '</button></div></div>';
+    }
+    return html;
+  }
+
   // ---------- スタッフ（所属の変更は管理者だけ） ----------
   function staffView(me, locs) {
     var staff = S.users.filter(function (u) { return u.role === 'employee' && me.locationIds.indexOf(u.homeLocationId) >= 0; });
@@ -1188,6 +1255,16 @@
     var html = '<section class="card"><h1 class="h1">' + esc(t('tabStaff')) + '</h1><p class="muted small">' + esc(t('staffHelp')) + '</p>' +
       '<p class="small">' + locs.map(function (l) { return esc(locName(l.id) + ' ' + t('peopleShort', counts[l.id])); }).join('　') + '</p>' +
       (locs.length > 1 ? '<div class="chips">' + chip(filter === 'all', 'stafffilter', 'all', esc(t('allStores'))) + locs.map(function (l) { return chip(filter === l.id, 'stafffilter', l.id, esc(locName(l.id))); }).join('') + '</div>' : '');
+    // 固定シフトの申請（スタッフ本人から）
+    var pend = staff.filter(function (u) { var f = (S.profiles[u.id] || {}).fixedRequest; return f && f.status === 'pending'; });
+    if (pend.length) {
+      html += '<div class="sub-panel" id="fixedreq"><p class="lbl">📌 ' + esc(t('fixedReqTitle', pend.length)) + '</p><ul class="list">' + pend.map(function (u) {
+        var f = S.profiles[u.id].fixedRequest;
+        return '<li class="req"><span class="li-name">' + esc(u.name) + '</span> <span class="tnum">' + esc(fixedText(f)) + '</span>' + (f.note ? '<p class="req-text">' + esc(f.note) + '</p>' : '') +
+          '<div class="btn-row tight"><button type="button" class="btn btn-sm btn-primary" data-act="fxapprove" data-uid="' + u.id + '">' + esc(t('fixedApprove')) + '</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-act="fxreject" data-uid="' + u.id + '">' + esc(t('fixedReject')) + '</button></div></li>';
+      }).join('') + '</ul></div>';
+    }
     html += '<ul class="list">';
     list.forEach(function (u) {
       var d = dr[u.id] || { home: u.homeLocationId, support: u.supportLocationIds.slice() };
@@ -1198,7 +1275,7 @@
         '<span class="chips">' + S.locations.filter(function (l) { return l.id !== d.home; }).map(function (l) {
           var on = d.support.indexOf(l.id) >= 0;
           return '<button type="button" class="chip chip-sm' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="staffsup" data-uid="' + u.id + '" data-v="' + l.id + '">' + esc(t('supportAt', locName(l.id))) + '</button>';
-        }).join('') + '</span></li>';
+        }).join('') + '</span>' + staffExtras(u) + '</li>';
     });
     html += '</ul></section>';
     html += '<section class="card"><p class="' + (changed.length ? 'warn' : 'muted') + '">' + esc(changed.length ? t('staffDirty', changed.length) : t('tplClean')) + '</p>' +
@@ -1275,18 +1352,23 @@
   }
   function helpWhen(r) { return fmtDate(r.date) + ' ' + rangeText(r.from, r.to); }
 
+  /*
+   * ヘルプ要請の流れ
+   *   店長: 自分の店舗のスタッフで埋まらない時間を、GM に要請する
+   *   GM  : ほかの店舗のスタッフのうち、その時間に希望がある人から選んで送る
+   *         本人が「ヘルプを受けない」「月◯回まで（上限に達した）」にしている人は送れない
+   */
   function helpView(me, locs) {
-    var mine = me.locationIds;
+    var isGM = me.role === 'corp';
     var all = S.helpRequests || [];
     var html = '';
+    if (isGM) html += gmHelpInbox(me);
 
-    // A. 依頼を出す
+    // 要請を出す（店長は自分の店舗、GM は店舗を選んで）
     var d = ui.adm.helpDraft;
-    if (!d || mine.indexOf(d.loc) < 0) d = ui.adm.helpDraft = { loc: ui.adm.loc, date: S.today, from: 1080, to: 1320, count: 1, to_: null, note: '', staffCall: true };
-    var others = S.locations.filter(function (l) { return l.id !== d.loc; });
-    if (!d.toLocs) d.toLocs = others.map(function (l) { return l.id; });
+    if (!d || me.locationIds.indexOf(d.loc) < 0) d = ui.adm.helpDraft = { loc: ui.adm.loc, date: S.today, from: 1080, to: 1320, count: 1, note: '' };
     var gaps = E.shortages(St.requirementsFor(S, d.loc, d.date), locAssign(d.loc), d.date);
-    html += '<section class="card" id="helpform"><h1 class="h1">' + esc(t('helpAskTitle')) + '</h1><p class="muted small">' + esc(t('helpAskHelp')) + '</p>' +
+    html += '<section class="card" id="helpform"><h' + (isGM ? '2 class="h2"' : '1 class="h1"') + '>' + esc(isGM ? t('helpAskTitleGM') : t('helpAskTitle')) + '</h' + (isGM ? '2' : '1') + '><p class="muted small">' + esc(t('helpAskHelp')) + '</p>' +
       (locs.length > 1 ? '<label class="lbl">' + esc(t('helpFromStore')) + sel('', 'data-act="hloc"', locs.map(function (l) { return '<option value="' + l.id + '"' + (l.id === d.loc ? ' selected' : '') + '>' + esc(locName(l.id)) + '</option>'; }).join('')) + '</label>' : '') +
       '<label class="lbl">' + esc(t('date')) + '<input class="inp" type="date" data-act="hdate" value="' + esc(d.date) + '" min="' + esc(S.today) + '"></label>';
     if (gaps.length) {
@@ -1300,95 +1382,119 @@
       '<span class="stepper"><button type="button" class="round round-sm" data-act="hcount" data-v="-1" aria-label="−"' + (d.count <= 1 ? ' disabled' : '') + '>−</button><span class="stp-n">' + d.count + '</span>' +
       '<button type="button" class="round round-sm" data-act="hcount" data-v="1" aria-label="＋">＋</button></span><span class="muted small">' + esc(t('peopleUnit')) + '</span></div>' +
       (d.to <= d.from ? '<p class="err">' + esc(t('errRange')) + '</p>' : '') +
-      '<p class="lbl">' + esc(t('helpToStores')) + '</p><div class="chips">' + others.map(function (l) {
-        var on = d.toLocs.indexOf(l.id) >= 0;
-        return '<button type="button" class="chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="hto" data-v="' + l.id + '">' + (on ? '✓ ' : '') + esc(locName(l.id)) + '</button>';
-      }).join('') + '</div>' +
-      '<label class="check"><input type="checkbox" data-act="hstaff"' + (d.staffCall ? ' checked' : '') + '> ' + esc(t('helpStaffCall')) + '</label>' +
       '<label class="lbl" for="hnote">' + esc(t('helpNote')) + '</label><textarea id="hnote" class="inp" rows="2" data-act="hnote" placeholder="' + esc(t('helpNotePh')) + '">' + esc(d.note) + '</textarea>' +
-      '<button type="button" class="btn btn-primary btn-block" data-act="hsend"' + (d.to > d.from && d.toLocs.length ? '' : ' disabled') + '>' + esc(t('helpSend')) + '</button></section>';
+      '<button type="button" class="btn btn-primary btn-block" data-act="hsend"' + (d.to > d.from ? '' : ' disabled') + '>' + esc(t('helpSendGM')) + '</button></section>';
 
-    // B. 送った依頼
-    var sent = all.filter(function (r) { return mine.indexOf(r.fromLoc) >= 0; });
-    html += '<section class="card"><h2 class="h2">' + esc(t('helpSent')) + '</h2>';
-    if (!sent.length) html += '<p class="muted">' + esc(t('helpNone')) + '</p>';
-    sent.forEach(function (r) {
-      html += '<div class="shift-card help-card"><div class="row-between"><strong class="tnum">' + esc(helpWhen(r)) + '</strong>' + helpStatus(r) + '</div>' +
-        '<p class="muted small">' + esc((locs.length > 1 ? locName(r.fromLoc) + ' → ' : t('helpTo') + ' ') + r.toLocs.map(locName).join('、') + '・' + t('peopleCount', r.count) + (r.staffCall ? '・' + t('helpStaffCallShort') : '')) + '</p>' +
-        (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
-      (r.helpers || []).forEach(function (h) {
-        html += '<p class="small">✓ ' + esc(userById(h.uid).name + '（' + locName(h.viaLoc) + '）') + '</p>';
+    // 送った要請（自分の店舗の分）
+    var sent = all.filter(function (r) { return me.locationIds.indexOf(r.fromLoc) >= 0; });
+    if (!isGM || sent.length) {
+      html += '<section class="card"><h2 class="h2">' + esc(isGM ? t('helpAllRequests') : t('helpSent')) + '</h2>';
+      if (!sent.length) html += '<p class="muted">' + esc(t('helpNone')) + '</p>';
+      sent.slice(0, 30).forEach(function (r) {
+        html += '<div class="shift-card help-card"><div class="row-between"><strong class="tnum">' + esc((locs.length > 1 ? locName(r.fromLoc) + '・' : '') + helpWhen(r)) + '</strong>' + helpStatus(r) + '</div>' +
+          '<p class="muted small">' + esc(t('peopleCount', r.count) + '・' + t('helpRequestedBy', r.createdBy)) + '</p>' +
+          (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
+        (r.helpers || []).forEach(function (h) {
+          html += '<p class="small">✓ ' + esc(userById(h.uid).name + (isGM ? '（' + locName(h.viaLoc) + '）' : '')) + '</p>';
+        });
+        if (r.status === 'open' && !helpFilled(r)) html += '<div class="btn-row"><button type="button" class="btn btn-sm btn-ghost" data-act="hclose" data-id="' + r.id + '">' + esc(t('helpWithdraw')) + '</button></div>';
+        html += '</div>';
       });
-      var pending = (r.volunteers || []).filter(function (v) { return v.status === 'pending'; });
-      if (pending.length && r.status === 'open' && !helpFilled(r)) {
-        html += '<p class="lbl">' + esc(t('helpVolunteers')) + '</p><ul class="list">' + pending.map(function (v) {
-          var u = userById(v.uid);
-          var conflict = E.conflictsFor(S.assignments, { id: '__p', userId: u.id, date: r.date, from: r.from, to: r.to }).length > 0;
-          return '<li><span class="li-name">' + esc(u.name) + '</span><span class="muted small">' + esc(locName(u.homeLocationId)) + '</span>' +
-            (conflict ? '<span class="warn small">' + esc(t('exConflict')) + '</span>' : '') +
-            '<span class="btn-row tight"><button type="button" class="btn btn-sm btn-primary" data-act="hacc" data-id="' + r.id + '" data-uid="' + u.id + '"' + (conflict ? ' disabled' : '') + '>' + esc(t('helpAccept')) + '</button>' +
-            '<button type="button" class="btn btn-sm btn-ghost" data-act="hdec" data-id="' + r.id + '" data-uid="' + u.id + '">' + esc(t('helpDecline')) + '</button></span></li>';
-        }).join('') + '</ul>';
+      html += '</section>';
+    }
+    return html;
+  }
+
+  // GM: 店長からのヘルプ要請と、送れるスタッフ
+  function gmHelpInbox(me) {
+    var open = (S.helpRequests || []).filter(helpOpen).sort(function (a, b) { return a.date.localeCompare(b.date) || a.from - b.from; });
+    var html = '<section class="card"><h1 class="h1">' + esc(t('helpInboxGM')) + '</h1><p class="muted small">' + esc(t('helpInboxGMHelp')) + '</p>';
+    if (!open.length) return html + '<p class="ok-line">' + esc(t('helpNoneOpen')) + '</p></section>';
+    open.forEach(function (r) {
+      var left = r.count - (r.helpers || []).length;
+      html += '<div class="shift-card help-card"><div class="row-between"><strong>' + esc(locName(r.fromLoc)) + '</strong>' + helpStatus(r) + '</div>' +
+        '<p class="tnum"><strong>' + esc(helpWhen(r)) + '</strong>・' + esc(t('helpLeft', left)) + '</p>' +
+        '<p class="muted small">' + esc(t('helpRequestedBy', r.createdBy)) + '</p>' +
+        (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
+      (r.helpers || []).forEach(function (h) { html += '<p class="small">✓ ' + esc(userById(h.uid).name + '（' + locName(h.viaLoc) + '）') + '</p>'; });
+      // ほかの店舗のスタッフを、希望がある人／希望外・空欄の人／送れない人に分ける
+      var fit = [];
+      var soft = [];
+      var blocked = [];
+      S.users.forEach(function (u) {
+        if (u.role !== 'employee' || u.homeLocationId === r.fromLoc) return;
+        if ((r.helpers || []).some(function (h) { return h.uid === u.id; })) return;
+        var conflict = E.conflictsFor(S.assignments, { id: '__p', userId: u.id, date: r.date, from: r.from, to: r.to }).length > 0;
+        var st = E.availabilityFor(S.availability, u.id, r.date, r.from, r.to);
+        if (conflict || st === 'unavailable') return;
+        var b = St.helpBlocked(S, u.id, r.date);
+        var row = { u: u, st: st, week: E.minutesFor(S.assignments, u.id, E.weekDates(r.date)) };
+        if (b) { row.reason = b; blocked.push(row); } else if (st === 'available' || st === 'preferred') fit.push(row); else soft.push(row);
+      });
+      function byLoad(a, b) { return a.week - b.week || a.u.order - b.u.order; }
+      fit.sort(byLoad); soft.sort(byLoad);
+      function row(x, primary) {
+        return '<li><span class="li-name">' + esc(x.u.name) + ' <span class="tag">' + esc(locName(x.u.homeLocationId)) + '</span></span>' +
+          '<span class="cst cst-' + x.st + '">' + esc(statusLabel(x.st)) + '</span><span class="muted small">' + esc(t('weekHours', Math.round(x.week / 6) / 10)) + '</span>' +
+          '<button type="button" class="btn btn-sm ' + (primary ? 'btn-primary' : 'btn-ghost') + '" data-act="hgive" data-id="' + r.id + '" data-uid="' + x.u.id + '" data-via="' + x.u.homeLocationId + '">' + esc(t('helpSendStaff')) + '</button></li>';
       }
-      if (r.status === 'open' && !helpFilled(r)) html += '<div class="btn-row"><button type="button" class="btn btn-sm btn-ghost" data-act="hclose" data-id="' + r.id + '">' + esc(t('helpWithdraw')) + '</button></div>';
-      html += '</div>';
-    });
-    html += '</section>';
-
-    // C. 届いた依頼（自分の店舗のスタッフを出せる）
-    var inbox = all.filter(function (r) { return helpOpen(r) && r.toLocs.some(function (l) { return mine.indexOf(l) >= 0 && l !== r.fromLoc; }); });
-    html += '<section class="card"><h2 class="h2">' + esc(t('helpInbox')) + '</h2>';
-    if (!inbox.length) html += '<p class="muted">' + esc(t('helpNone')) + '</p>';
-    inbox.forEach(function (r) {
-      html += '<div class="shift-card help-card"><div class="row-between"><strong>' + esc(t('helpFromLabel', locName(r.fromLoc))) + '</strong>' + helpStatus(r) + '</div>' +
-        '<p class="tnum"><strong>' + esc(helpWhen(r)) + '</strong>・' + esc(t('peopleCount', r.count - (r.helpers || []).length)) + '</p>' +
-        (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
-      r.toLocs.filter(function (l) { return mine.indexOf(l) >= 0 && l !== r.fromLoc; }).forEach(function (via) {
-        // 自分の店舗の所属スタッフから、時間が空いている人を候補に（希望が合う人を先に）
-        var staff = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === via; });
-        var rows = staff.map(function (u) {
-          var conflict = E.conflictsFor(S.assignments, { id: '__p', userId: u.id, date: r.date, from: r.from, to: r.to }).length > 0;
-          var st = E.availabilityFor(S.availability, u.id, r.date, r.from, r.to);
-          return { u: u, st: st, conflict: conflict };
-        }).filter(function (x) { return !x.conflict && x.st !== 'unavailable'; });
-        var rank = { preferred: 0, available: 0, outside: 1, unanswered: 2 };
-        rows.sort(function (a, b) { return rank[a.st] - rank[b.st] || a.u.order - b.u.order; });
-        var fit = rows.filter(function (x) { return rank[x.st] === 0; });
-        var vol = (r.volunteers || []).filter(function (v) { return v.status === 'pending' && userById(v.uid).homeLocationId === via; }).map(function (v) { return v.uid; });
-        html += (locs.length > 1 ? '<p class="lbl">' + esc(t('helpCandidatesAt', locName(via))) + '</p>' : '<p class="lbl">' + esc(t('helpCandidates')) + '</p>');
-        if (!fit.length) html += '<p class="muted small">' + esc(t('noFit')) + '</p>';
-        html += '<ul class="list">' + fit.slice(0, 12).map(function (x) {
-          return '<li><span class="li-name">' + esc(x.u.name) + (vol.indexOf(x.u.id) >= 0 ? ' <span class="tag tag-help">' + esc(t('helpRaised')) + '</span>' : '') + '</span><span class="cst cst-available">' + esc(statusLabel(x.st)) + '</span>' +
-            '<button type="button" class="btn btn-sm btn-primary" data-act="hgive" data-id="' + r.id + '" data-uid="' + x.u.id + '" data-via="' + via + '">' + esc(t('helpGive')) + '</button></li>';
-        }).join('') + '</ul>';
-        var soft = rows.filter(function (x) { return rank[x.st] > 0; });
-        if (soft.length) html += '<details><summary>' + esc(t('softList')) + '（' + soft.length + '）</summary><ul class="list">' + soft.map(function (x) {
-          return '<li><span class="li-name">' + esc(x.u.name) + '</span><span class="cst cst-' + x.st + '">' + esc(statusLabel(x.st)) + '</span>' +
-            '<button type="button" class="btn btn-sm btn-ghost" data-act="hgive" data-id="' + r.id + '" data-uid="' + x.u.id + '" data-via="' + via + '">' + esc(t('helpGive')) + '</button></li>';
-        }).join('') + '</ul></details>';
-      });
-      html += '</div>';
+      html += '<p class="lbl">' + esc(t('helpFitList')) + '</p>' + (fit.length ? '<ul class="list">' + fit.slice(0, 6).map(function (x) { return row(x, true); }).join('') + '</ul>' : '<p class="muted small">' + esc(t('noFit')) + '</p>');
+      if (fit.length > 6) html += '<details><summary>' + esc(t('helpMoreFit', fit.length - 6)) + '</summary><ul class="list">' + fit.slice(6).map(function (x) { return row(x, true); }).join('') + '</ul></details>';
+      if (soft.length) html += '<details><summary>' + esc(t('softList')) + '（' + soft.length + '）</summary><ul class="list">' + soft.map(function (x) { return row(x, false); }).join('') + '</ul></details>';
+      if (blocked.length) html += '<details><summary>' + esc(t('helpBlockedList')) + '（' + blocked.length + '）</summary><ul class="list">' + blocked.map(function (x) {
+        return '<li><span class="li-name">' + esc(x.u.name) + ' <span class="tag">' + esc(locName(x.u.homeLocationId)) + '</span></span><span class="muted small">' + esc(t('helpBlocked_' + x.reason)) + '</span></li>';
+      }).join('') + '</ul></details>';
+      html += '<div class="btn-row"><button type="button" class="btn btn-sm btn-ghost" data-act="hclose" data-id="' + r.id + '">' + esc(t('helpCloseGM')) + '</button></div></div>';
     });
     return html + '</section>';
   }
 
-  // テスター側: ほかの店舗からのヘルプ募集（店長が「スタッフにも募集する」にしたもの）
-  function staffHelpCard(me) {
-    var list = (S.helpRequests || []).filter(function (r) {
-      return helpOpen(r) && r.staffCall && r.fromLoc !== me.homeLocationId && r.toLocs.indexOf(me.homeLocationId) >= 0;
+  // ---------- やるべきこと（GM は全店、店長は自分の店舗） ----------
+  function tasksFor(me) {
+    var tasks = [];
+    var isGM = me.role === 'corp';
+    // ヘルプ要請（GM が対応する）
+    if (isGM) {
+      (S.helpRequests || []).filter(helpOpen).forEach(function (r) {
+        var days = (Date.parse(r.date) - Date.parse(S.today)) / 86400000;
+        tasks.push({ level: days <= 3 ? 'high' : 'mid', text: t('taskHelp', locName(r.fromLoc), helpWhen(r), r.count - (r.helpers || []).length), act: 'tab', v: 'help' });
+      });
+    }
+    me.locationIds.forEach(function (loc) {
+      var p = St.openPeriod(S, loc);
+      var deadline = St.deadlineOf(S, loc, p);
+      var staff = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === loc; });
+      var missing = staff.filter(function (u) { var x = St.submissionFor(S, u.id, p); return !(x && x.submittedAt); }).length;
+      var daysLeft = (Date.parse(deadline) - Date.parse(S.today)) / 86400000;
+      if (missing) tasks.push({ level: daysLeft <= 3 ? 'high' : 'low', text: t('taskUnsubmitted', locName(loc), missing, fmtDate(deadline)), act: 'gosubs', v: loc });
+      var all = locAssign(loc);
+      var inP = all.filter(function (a) { return a.date >= p.start && a.date <= p.end; });
+      var shortDays = E.periodDates(p).filter(function (d) { return E.shortages(St.requirementsFor(S, loc, d), all, d).length; }).length;
+      if (S.today > deadline && shortDays) tasks.push({ level: 'high', text: t('taskShort', locName(loc), periodLabel(p), shortDays), act: 'gomake', v: loc });
+      var drafts = all.filter(function (a) { return a.status === 'draft' && a.date >= S.today; }).length;
+      if (drafts) tasks.push({ level: 'mid', text: t('taskDrafts', locName(loc), drafts), act: 'gomake', v: loc });
+      var br = inP.filter(function (a) { return !E.breakCheck(a).ok; }).length;
+      if (br) tasks.push({ level: 'mid', text: t('taskBreaks', locName(loc), br), act: 'gomake', v: loc });
+      var fixedReq = staff.filter(function (u) { var f = (S.profiles[u.id] || {}).fixedRequest; return f && f.status === 'pending'; }).length;
+      if (fixedReq) tasks.push({ level: 'mid', text: t('taskFixedReq', locName(loc), fixedReq), act: 'gostaff', v: loc });
+      var lateReq = S.requests.filter(function (r) { var u = userById(r.userId); return u && u.homeLocationId === loc && !r.done; }).length;
+      if (lateReq) tasks.push({ level: 'mid', text: t('taskLateReq', locName(loc), lateReq), act: 'gosubs', v: loc });
+      if (!isGM) {
+        var mine = (S.helpRequests || []).filter(function (r) { return r.fromLoc === loc && helpOpen(r); }).length;
+        if (mine) tasks.push({ level: 'low', text: t('taskHelpWaiting', mine), act: 'tab', v: 'help' });
+      }
     });
-    if (!list.length) return '';
-    var html = '<section class="card help-call"><h2 class="h2">🙋 ' + esc(t('helpCallTitle')) + '</h2><p class="muted small">' + esc(t('helpCallHelp')) + '</p>';
-    list.forEach(function (r) {
-      var v = (r.volunteers || []).filter(function (x) { return x.uid === me.id; })[0];
-      var conflict = E.conflictsFor(S.assignments, { id: '__p', userId: me.id, date: r.date, from: r.from, to: r.to }).length > 0;
-      html += '<div class="shift-card help-card"><div class="row-between"><strong>' + esc(locName(r.fromLoc)) + '</strong><span class="tnum">' + esc(helpWhen(r)) + '</span></div>' +
-        (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '') +
-        (v ? '<p class="small"><span class="tag ' + (v.status === 'accepted' ? 'tag-fixed' : v.status === 'declined' ? '' : 'tag-help') + '">' + esc(t('vol_' + v.status)) + '</span></p>' +
-          (v.status === 'pending' ? '<button type="button" class="btn btn-sm btn-ghost" data-act="hvolcancel" data-id="' + r.id + '">' + esc(t('helpVolCancel')) + '</button>' : '')
-          : conflict ? '<p class="muted small">' + esc(t('helpVolConflict')) + '</p>'
-          : '<button type="button" class="btn btn-sm btn-primary" data-act="hvol" data-id="' + r.id + '">' + esc(t('helpVol')) + '</button>') + '</div>';
-    });
+    var order = { high: 0, mid: 1, low: 2 };
+    return tasks.sort(function (a, b) { return order[a.level] - order[b.level]; });
+  }
+  function tasksView(me) {
+    var tasks = tasksFor(me);
+    var html = '<section class="card"><h1 class="h1">' + esc(t('tabTasks')) + '</h1><p class="muted small">' + esc(me.role === 'corp' ? t('tasksHelpGM') : t('tasksHelpStore')) + '</p>';
+    if (!tasks.length) return html + '<p class="ok-line">' + esc(t('tasksNone')) + '</p></section>';
+    html += '<ul class="list tasks">' + tasks.map(function (k) {
+      return '<li class="task task-' + k.level + '"><span class="task-dot" aria-hidden="true"></span><span class="task-text">' + esc(k.text) + '</span>' +
+        '<button type="button" class="btn btn-sm" data-act="' + k.act + '" data-v="' + esc(k.v) + '">' + esc(t('taskOpen')) + '</button></li>';
+    }).join('') + '</ul>';
     return html + '</section>';
   }
 
@@ -1448,7 +1554,7 @@
     var added = [];
     dates.forEach(function (d) {
       var ctx = { users: St.usersForLocation(S, loc), availability: S.availability, assignments: work };
-      E.autoFill(ctx, loc, d, St.requirementsFor(S, loc, d)).forEach(function (a) { work.push(a); added.push(a); total++; });
+      E.autoFill(ctx, loc, d, St.requirementsFor(S, loc, d), { capFor: St.capFor(S) }).forEach(function (a) { work.push(a); added.push(a); total++; });
     });
     if (!total) { ui.toast = t('autoFillNone'); return; }
     commit(function (s) { added.forEach(function (a) { a.id = St.newId(s); s.assignments.push(a); }); },
@@ -1679,24 +1785,81 @@
       case 'openday': A.date = el.getAttribute('data-d'); A.tab = 'shifts'; A.view = 'day'; A.gap = null; A.cell = null; break;
       case 'openweek': A.date = el.getAttribute('data-d'); A.tab = 'shifts'; A.view = 'week'; A.gap = null; A.cell = null; break;
 
+      // ---- 固定シフト（管理者） ----
+      case 'fxedit': { var fu = el.getAttribute('data-uid'); A.fixedEdit = A.fixedEdit && A.fixedEdit.uid === fu ? null : { uid: fu, days: [], from: 540, to: 840 }; break; }
+      case 'fxclose': A.fixedEdit = null; break;
+      case 'fxday': { var fdays = A.fixedEdit.days; var fi = fdays.indexOf(Number(v)); if (fi >= 0) fdays.splice(fi, 1); else fdays.push(Number(v)); break; }
+      case 'fxsave': {
+        var fe = A.fixedEdit;
+        var fuser = userById(fe.uid);
+        var pat = { id: 'fx' + S.nextId, userId: fe.uid, locationId: fuser.homeLocationId, days: fe.days.slice(), from: fe.from, to: fe.to };
+        commit(function (s) { s.nextId++; s.fixedPatterns.push(pat); }, { type: 'hFixed', loc: fuser.homeLocationId, detail: fuser.name + ' ' + fixedText(pat) });
+        A.fixedEdit.days = [];
+        ui.toast = t('fixedSaved');
+        break;
+      }
+      case 'fxdel': {
+        var fdid = el.getAttribute('data-id');
+        var fpat = S.fixedPatterns.filter(function (x) { return x.id === fdid; })[0];
+        commit(function (s) { s.fixedPatterns = s.fixedPatterns.filter(function (x) { return x.id !== fdid; }); }, { type: 'hFixed', loc: fpat.locationId, detail: '− ' + userById(fpat.userId).name + ' ' + fixedText(fpat) });
+        break;
+      }
+      case 'fxapprove':
+      case 'fxreject': {
+        var au = userById(el.getAttribute('data-uid'));
+        var areq = S.profiles[au.id].fixedRequest;
+        commit(function (s) {
+          var f = s.profiles[au.id].fixedRequest;
+          f.status = act === 'fxapprove' ? 'approved' : 'rejected';
+          f.decidedBy = me.name;
+          if (act === 'fxapprove') s.fixedPatterns.push({ id: 'fx' + s.nextId++, userId: au.id, locationId: au.homeLocationId, days: f.days.slice(), from: f.from, to: f.to });
+          s.messages.unshift({ id: 'msg' + s.nextId++, locationId: au.homeLocationId, fromName: me.name, to: [au.id], text: t(act === 'fxapprove' ? 'fixedApprovedMsg' : 'fixedRejectedMsg', fixedText(f)), at: new Date().toISOString(), readBy: {} });
+        }, { type: 'hFixed', loc: au.homeLocationId, detail: au.name + ' ' + fixedText(areq) + ' ' + (act === 'fxapprove' ? t('fixedApprove') : t('fixedReject')) });
+        ui.toast = act === 'fxapprove' ? t('fixedApprovedToast') : t('fixedRejectedToast');
+        break;
+      }
+      case 'mkfixed': {
+        var mp2 = makePeriodOf(A.loc);
+        var res = E.expandFixed(S.fixedPatterns.filter(function (fp) { return fp.locationId === A.loc; }), E.periodDates(mp2), S.availability, S.assignments);
+        if (res.add.length) commit(function (s) { res.add.forEach(function (a) { a.id = St.newId(s); s.assignments.push(a); }); }, { type: 'hFixed', detail: locName(A.loc) + ' ' + periodLabel(mp2) + ' +' + res.add.length });
+        A.fixedResult = { key: A.loc + mp2.id, added: res.add.length, skipped: res.skipped };
+        ui.toast = t('mkFixedResult', res.add.length, res.skipped.length);
+        break;
+      }
+
+      // ---- テスターの個人設定（ヘルプ・固定の申請） ----
+      case 'hpref': commit(function (s) { s.profiles[me.id] = Object.assign({}, s.profiles[me.id], { helpPref: v, helpMax: v === 'limited' ? (s.profiles[me.id].helpMax || 2) : null }); }, { type: 'hHelpPref', detail: me.name + ' ' + t(v === 'no' ? 'helpPrefNo' : v === 'limited' ? 'helpPrefLimited' : 'helpPrefOk') }); ui.toast = t('saved'); break;
+      case 'fqday': { var qd = M.fixedDraft.days; var qi = qd.indexOf(Number(v)); if (qi >= 0) qd.splice(qi, 1); else qd.push(Number(v)); break; }
+      case 'fqsend': {
+        var fdr = M.fixedDraft;
+        commit(function (s) { s.profiles[me.id] = Object.assign({}, s.profiles[me.id], { fixedRequest: { days: fdr.days.slice(), from: fdr.from, to: fdr.to, note: (fdr.note || '').trim(), status: 'pending', at: S.today } }); },
+          { type: 'hFixed', detail: me.name + ' ' + fixedText(fdr) + ' ' + t('fixedSend') });
+        ui.toast = t('fixedSentToast');
+        break;
+      }
+      case 'fqcancel': commit(function (s) { s.profiles[me.id] = Object.assign({}, s.profiles[me.id], { fixedRequest: null }); }); M.fixedDraft = null; break;
+
+      // ---- タスクから各画面へ ----
+      case 'gosubs': A.tab = 'subs'; A.subLoc = v; A.subPeriod = null; A.loc = v; break;
+      case 'gomake': A.tab = 'make'; A.loc = v; A.makePeriod = null; break;
+      case 'gostaff': A.tab = 'staff'; A.staffLoc = v; break;
+
       // ---- ヘルプ依頼 ----
       case 'helpfrom': {
         // 日表示の不足からヘルプ依頼の画面へ（日付・時間・人数を入れておく）
-        var others0 = S.locations.filter(function (l) { return l.id !== A.loc; }).map(function (l) { return l.id; });
-        A.helpDraft = { loc: A.loc, date: A.date, from: Number(el.getAttribute('data-f')), to: Number(el.getAttribute('data-t')), count: Number(el.getAttribute('data-n')) || 1, toLocs: others0, note: '', staffCall: true };
+        A.helpDraft = { loc: A.loc, date: A.date, from: Number(el.getAttribute('data-f')), to: Number(el.getAttribute('data-t')), count: Number(el.getAttribute('data-n')) || 1, note: '' };
         A.tab = 'help';
         scrollTo = 'helpform';
         break;
       }
       case 'hgap': A.helpDraft.from = Number(el.getAttribute('data-f')); A.helpDraft.to = Number(el.getAttribute('data-t')); A.helpDraft.count = Number(el.getAttribute('data-n')) || 1; break;
       case 'hcount': A.helpDraft.count = Math.max(1, Math.min(10, A.helpDraft.count + Number(v))); break;
-      case 'hto': { var tl = A.helpDraft.toLocs; var ti = tl.indexOf(v); if (ti >= 0) tl.splice(ti, 1); else tl.push(v); break; }
-      case 'hstaff': A.helpDraft.staffCall = el.checked; break;
       case 'hsend': {
         var hd = A.helpDraft;
-        var req = { id: 'help' + S.nextId, fromLoc: hd.loc, toLocs: hd.toLocs.slice(), date: hd.date, from: hd.from, to: hd.to, count: hd.count, note: (hd.note || '').trim(), staffCall: hd.staffCall, status: 'open', createdBy: me.name, at: new Date().toISOString(), helpers: [], volunteers: [] };
+        // 要請は GM に届く（GM がほかの店舗の希望がある人から送る）
+        var req = { id: 'help' + S.nextId, fromLoc: hd.loc, toGM: true, date: hd.date, from: hd.from, to: hd.to, count: hd.count, note: (hd.note || '').trim(), status: 'open', createdBy: me.name, at: new Date().toISOString(), helpers: [] };
         commit(function (s) { s.nextId++; s.helpRequests = s.helpRequests || []; s.helpRequests.unshift(req); },
-          { type: 'hHelp', loc: hd.loc, detail: locName(hd.loc) + ' ' + helpWhen(req) + ' ' + t('peopleCount', hd.count) + ' → ' + hd.toLocs.map(locName).join('、') });
+          { type: 'hHelp', loc: hd.loc, detail: locName(hd.loc) + ' ' + helpWhen(req) + ' ' + t('peopleCount', hd.count) + ' → GM' });
         A.helpDraft = null;
         ui.toast = t('helpSentToast');
         break;
@@ -1705,31 +1868,6 @@
       case 'hgive': {
         var gr = S.helpRequests.filter(function (r) { return r.id === el.getAttribute('data-id'); })[0];
         if (gr && assignHelp(gr, el.getAttribute('data-uid'), el.getAttribute('data-via'), 'manager')) ui.toast = t('helpGiven');
-        break;
-      }
-      case 'hacc': {
-        var ar = S.helpRequests.filter(function (r) { return r.id === el.getAttribute('data-id'); })[0];
-        var au = userById(el.getAttribute('data-uid'));
-        if (ar && assignHelp(ar, au.id, au.homeLocationId, 'volunteer')) ui.toast = t('helpGiven');
-        break;
-      }
-      case 'hdec': {
-        var dr2 = el.getAttribute('data-id');
-        var du = el.getAttribute('data-uid');
-        commit(function (s) { s.helpRequests.forEach(function (r) { if (r.id === dr2) (r.volunteers || []).forEach(function (x) { if (x.uid === du) x.status = 'declined'; }); }); });
-        break;
-      }
-      case 'hvol':
-      case 'hvolcancel': {
-        var vr = el.getAttribute('data-id');
-        commit(function (s) {
-          s.helpRequests.forEach(function (r) {
-            if (r.id !== vr) return;
-            r.volunteers = (r.volunteers || []).filter(function (x) { return x.uid !== me.id; });
-            if (act === 'hvol') r.volunteers.push({ uid: me.id, at: new Date().toISOString(), status: 'pending' });
-          });
-        }, { type: 'hHelp', loc: me.homeLocationId, detail: me.name + ' ' + (act === 'hvol' ? t('helpVol') : t('helpVolCancel')) });
-        ui.toast = act === 'hvol' ? t('helpVolToast') : t('helpVolCancelToast');
         break;
       }
       case 'showwish': A.showWish = el.checked; prefSet(Object.assign(prefGet(), { showWish: A.showWish })); break;
@@ -1975,7 +2113,7 @@
   function onChange(ev) {
     var el = ev.target;
     var act = el.getAttribute('data-act');
-    if (!act || (el.type === 'checkbox' && ['onlyactive', 'onlyshort', 'stpon', 'mkclear', 'remindpick', 'hstaff', 'showwish'].indexOf(act) >= 0)) return;
+    if (!act || (el.type === 'checkbox' && ['onlyactive', 'onlyshort', 'stpon', 'mkclear', 'remindpick', 'showwish'].indexOf(act) >= 0)) return;
     var me = currentUser();
     var n = Number(el.value);
     var i = Number(el.getAttribute('data-i'));
@@ -2031,7 +2169,12 @@
         break;
       }
       case 'subloc': A.subLoc = el.value; A.subPeriod = null; break;
-      case 'hloc': A.helpDraft.loc = el.value; A.helpDraft.toLocs = null; break;
+      case 'hloc': A.helpDraft.loc = el.value; break;
+      case 'fxf': A.fixedEdit.from = n; break;
+      case 'fxt': A.fixedEdit.to = n; break;
+      case 'fqf': M.fixedDraft.from = n; break;
+      case 'fqt': M.fixedDraft.to = n; break;
+      case 'hmax': commit(function (s) { s.profiles[me.id].helpMax = n; }); ui.toast = t('saved'); break;
       case 'hdate': if (el.value) A.helpDraft.date = el.value; break;
       case 'hf': A.helpDraft.from = n; break;
       case 'ht': A.helpDraft.to = n; break;
@@ -2061,6 +2204,7 @@
     else if (act === 'stpshort' && ui.adm.stampsDraft) ui.adm.stampsDraft[i].short.ja = el.value;
     else if (act === 'remindtext') ui.adm.remindText = el.value;
     else if (act === 'hnote' && ui.adm.helpDraft) ui.adm.helpDraft.note = el.value;
+    else if (act === 'fqnote' && ui.emp.fixedDraft) ui.emp.fixedDraft.note = el.value;
   });
   render();
 })();

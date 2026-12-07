@@ -364,7 +364,7 @@
    * - 勤務可能・希望度高の人だけを使う（未回答・時間外の人は入れない）
    * - 同一人物の重複配置はしない
    * - 1回の勤務は minLen 分以上
-   * - 週の勤務枠が weekCap 分を超える人は使わない（ソフト上限）
+   * - 週の勤務枠が weekCap 分を超える人は使わない（ソフト上限）。opts.capFor(user) で本人ごとの上限（希望時間）も渡せる
    * - 1日（その日に始まる勤務の合計、全店舗）は dayCap 分まで（初期 9時間＝労働8時間＋休憩1時間）
    * - 本人のほかの勤務と minRest 分（初期 9時間）以上あける。つながる場合は1つの勤務として延ばす（細切れにしない）
    * - 0:00 まで足りない時間帯は、希望が翌朝まで続く人なら翌日にまたいで入れる（深夜帯）
@@ -391,7 +391,9 @@
       for (var g = 0; g < gaps.length && !best; g++) {
         var gap = gaps[g];
         ctx.users.forEach(function (u) {
-          if (minutesFor(current, u.id, week) >= weekCap) return;
+          // 週の上限: 本人の希望時間（あれば）か、全体の上限の小さい方
+          var cap = opts.capFor ? Math.min(weekCap, opts.capFor(u) || weekCap) : weekCap;
+          if (minutesFor(current, u.id, week) >= cap) return;
           var mine = current.filter(function (a) { return a.userId === u.id; });
           availableSpans(ctx.availability, u.id, date).forEach(function (s) {
             var from = Math.max(s.from, gap.from);
@@ -433,6 +435,35 @@
     }
     added.forEach(function (a) { a.breaks = defaultBreaks(a.from, a.to); });
     return added;
+  }
+
+  // ---------- 固定シフト ----------
+  /*
+   * 固定シフト（「毎週 月・水・金 9:00〜14:00」など）を、日付の並びに展開する
+   * patterns: [{ userId, locationId, days:[曜日0-6], from, to }]
+   * - 本人がその日を「勤務不可」にしていれば入れない（理由: unavailable）
+   * - 同じ人の勤務と重なれば入れない（理由: conflict）
+   * - 希望が空欄の日は、固定なので入れる
+   * 返り値: { add: [勤務], skipped: [{ userId, date, reason }] }
+   */
+  function expandFixed(patterns, dates, availability, assignments) {
+    var add = [];
+    var skipped = [];
+    var work = (assignments || []).slice();
+    dates.forEach(function (d) {
+      (patterns || []).forEach(function (p) {
+        if (p.days.indexOf(weekday(d)) < 0 || p.to <= p.from) return;
+        var a = { userId: p.userId, locationId: p.locationId, date: d, from: p.from, to: p.to, status: 'draft', fixed: true };
+        // すでに同じ固定が入っていれば何もしない
+        if (work.some(function (x) { return x.userId === a.userId && x.date === d && x.from === a.from && x.to === a.to && x.locationId === a.locationId; })) return;
+        if (availabilityFor(availability, p.userId, d, p.from, p.to) === 'unavailable') { skipped.push({ userId: p.userId, date: d, reason: 'unavailable' }); return; }
+        if (conflictsFor(work, a).length) { skipped.push({ userId: p.userId, date: d, reason: 'conflict' }); return; }
+        a.breaks = defaultBreaks(a.from, a.to);
+        work.push(a);
+        add.push(a);
+      });
+    });
+    return { add: add, skipped: skipped };
   }
 
   // ---------- 特定日の例外（ワンオペなど） ----------
@@ -527,6 +558,7 @@
     candidates: candidates,
     autoFill: autoFill,
     applyOverrides: applyOverrides,
+    expandFixed: expandFixed,
     periodOf: periodOf,
     shiftPeriod: shiftPeriod,
     periodDates: periodDates,

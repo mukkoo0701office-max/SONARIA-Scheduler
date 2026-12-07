@@ -344,3 +344,17 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .shift-card.other { border-left-color: var(--control); background: var(--subtle); }
 .help-card { border-left-color: #EE46BC; }
 .help-call { border: 2px solid #EE46BC; }
+
+/* ---------- 2026-12-08 追加: タスク・固定シフト ---------- */
+.tasks .task { gap: 10px; }
+.task-dot { width: 10px; height: 10px; border-radius: 999px; background: var(--control); flex: none; }
+.task-high .task-dot { background: var(--short); }
+.task-mid .task-dot { background: #F79009; }
+.task-text { flex: 1; min-width: 200px; }
+.task-high .task-text { font-weight: 700; }
+.tabs .badge-n { margin-left: 6px; }
+.staff-row { flex-wrap: wrap; }
+.staff-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; width: 100%; }
+.tag-fixedpat { background: #FFF8E6; color: var(--over); border-color: #F7D88A; }
+.fixed-editor { width: 100%; }
+.seg-wrap { flex-wrap: wrap; }
