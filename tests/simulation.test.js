@@ -209,38 +209,28 @@ test('13b. 本番環境（SONARIA_ENV=production）ではテスターを作ら�
   assert.equal(window.SchedStore.deleteTestData(s).ok, false);
 });
 
-test('充足率: どの店舗も、シフト作成の仮配置案でテスターの希望から必要人数の 90〜95% を埋められる（2027年1月）', () => {
+test('充足率（2段階）: どの店舗も自店のクルーだけで 90〜95%、残りをほかの店舗のヘルプで埋める（2027年1月・深夜2人体制）', () => {
   const { Store, E, s } = setup();
-  const next = Store.shiftMonth(s.currentMonth, 1);
-  const dates = E.monthDates(next);
-  const ng = Store.ngFnFor(s);
-  Store.activeLocations(s).forEach((loc) => {
-    // 画面の「仮配置案」と同じ: その店舗だけを、日付順に埋める
-    const work = s.assignments.slice();
-    dates.forEach((d) => {
-      const ctx = { users: Store.usersForLocation(s, loc.id), availability: s.availability, assignments: work, ngFn: ng };
-      E.autoFill(ctx, loc.id, d, Store.requirementsFor(s, loc.id, d), { capFor: Store.capFor(s) }).forEach((a) => work.push(a));
-    });
-    let need = 0;
-    let have = 0;
-    dates.forEach((d) => { const f = E.fill(Store.requirementsFor(s, loc.id, d), work.filter((a) => a.locationId === loc.id), d); need += f.need; have += f.have; });
-    const rate = have / need;
-    assert.ok(rate >= 0.9 && rate <= 0.95, loc.name.ja + ' ' + (rate * 100).toFixed(1) + '%');
-    // 同じ人の重複配置は1件もない
-    work.forEach((a) => assert.equal(E.conflictsFor(work, a).length, 0));
+  // 雛形は深夜帯（22:00〜翌9:00）2名
+  const req = Store.requirementsFor(s, 's11', '2027-01-06');
+  const at = (m) => req.filter((r) => r.from <= m && r.to > m).reduce((n, r) => n + r.count, 0);
+  assert.ok(at(23 * 60) >= 2, '深夜は2名以上');
+  const plan = Store.planAll(s, { scope: 'month', month: '2027-01', clear: true, help: true });
+  plan.stores.forEach((x) => {
+    assert.ok(x.ownRate >= 0.9 && x.ownRate <= 0.95, '自店だけ ' + x.loc + ' ' + (x.ownRate * 100).toFixed(1) + '%');
+    assert.ok(x.rate >= x.ownRate);
   });
-  // 全店を続けて作っても（応援の人を先の店舗が使っても）90〜95%
-  const joint = s.assignments.slice();
-  Store.activeLocations(s).forEach((loc) => dates.forEach((d) => {
-    const ctx = { users: Store.usersForLocation(s, loc.id), availability: s.availability, assignments: joint, ngFn: ng };
-    E.autoFill(ctx, loc.id, d, Store.requirementsFor(s, loc.id, d), { capFor: Store.capFor(s) }).forEach((a) => joint.push(a));
-  }));
-  Store.activeLocations(s).forEach((loc) => {
-    let need = 0;
-    let have = 0;
-    dates.forEach((d) => { const f = E.fill(Store.requirementsFor(s, loc.id, d), joint.filter((a) => a.locationId === loc.id), d); need += f.need; have += f.have; });
-    assert.ok(have / need >= 0.9 && have / need <= 0.95, '全店続けて ' + loc.name.ja + ' ' + (have / need * 100).toFixed(1) + '%');
+  const all = s.assignments.concat(plan.add);
+  plan.add.forEach((a) => assert.equal(E.conflictsFor(all, a).length, 0));
+  const helps = plan.add.filter((a) => a.help);
+  assert.ok(helps.length > 0);
+  helps.forEach((a) => {
+    assert.notEqual(a.helpFrom, a.locationId);
+    assert.equal(s.users.find((u) => u.id === a.userId).homeLocationId, a.helpFrom);
+    assert.notEqual(s.profiles[a.userId].helpPref, 'no'); // ヘルプを受けない人は入れない
   });
+  // 1段目は自店のクルーだけ
+  plan.add.filter((a) => !a.help).forEach((a) => assert.equal(s.users.find((u) => u.id === a.userId).homeLocationId, a.locationId));
 });
 
 test('テスターは各店舗に同じ人数・同じパターン構成。手で操作するのは5名で、ほかは自動で応答する', () => {
@@ -323,9 +313,39 @@ test('GM のコマンド: 全店舗の仮シフトをまとめて組む（下書
   const ng = Store.ngFnFor(s);
   plan.add.forEach((a) => assert.notEqual(E.availabilityFor(s.availability, a.userId, a.date, a.from, a.to, ng), 'unavailable'));
   plan.stores.forEach((x) => assert.ok(x.rate >= 0.9, x.loc + ' ' + x.rate));
+  assert.ok(plan.add.every((a) => !a.help)); // help を指定しなければヘルプは入れない
   // state は変えない
   assert.equal(Store.load().assignments.length, s.assignments.length);
   // 受付中の期間（店舗ごと）でも組める。週ごとの店舗は1週間だけ
   const open = Store.planAll(s, { scope: 'open' });
   assert.equal(open.stores.find((x) => x.loc === 's3').period.unit, 'week');
+});
+
+test('効果測定: 提出率・自店だけ／ヘルプ込みの充足率・未充足人時・ヘルプが埋まるまでの時間・作成時間を出せる', () => {
+  const { Store, s } = setup();
+  const plan = Store.planAll(s, { scope: 'month', month: '2027-01', clear: true, help: true });
+  const st = Store.commit(s, (x) => { plan.add.forEach((a, i) => { a.id = 'p' + i; x.assignments.push(a); }); }, { type: 'hAuto', loc: '*', detail: 't' }).state;
+  Store.setNow(NOW + 2 * HOUR);
+  const st2 = Store.commit(st, () => {}, { type: 'hPublish', loc: 's11', detail: 't' }).state;
+  const p = { id: 'month:2027-01-01', unit: 'month', start: '2027-01-01', end: '2027-01-31' };
+  const m = Store.metrics(st2, 's11', p);
+  assert.ok(m.ownRate >= 0.9 && m.ownRate <= 0.95);
+  assert.ok(m.rate >= m.ownRate);
+  assert.ok(m.unfilledHours >= 0);
+  assert.ok(m.submitRate > 0 && m.submitRate <= 1);
+  assert.equal(Math.round(m.buildH), 2);
+});
+
+test('ヘルプで入れた勤務は、出ているヘルプ要請に結びつき、人数に達すると埋まる', () => {
+  const { Store, s } = setup();
+  const req = s.helpRequests[0];
+  const st = Store.commit(s, (x) => {
+    const a = { id: 'h1', userId: 'c001', locationId: req.fromLoc, date: req.date, from: req.from, to: req.to, status: 'draft', help: true, helpFrom: 's11' };
+    x.assignments.push(a);
+    assert.equal(Store.linkHelp(x, [a], 'gm'), 1);
+  }).state;
+  const r = st.helpRequests[0];
+  assert.equal(r.helpers.length, 1);
+  assert.equal(r.helpers[0].uid, 'c001');
+  assert.ok(r.helpers.length >= r.count);
 });

@@ -142,14 +142,18 @@
   var HQ_TEMPLATE = {
     name: { ja: '本部の雛形（すき家型）', en: 'Company template' },
     days: makeDays(
-      { bands: { early: 1, morning: 2, daytime: 2, evening: 3, overnight: 1 }, extra: [{ from: h(11), to: h(14), count: 1 }] },
+      { bands: { early: 1, morning: 2, daytime: 2, evening: 3, overnight: 2 }, extra: [{ from: h(11), to: h(14), count: 1 }] },
       { bands: { early: 1, morning: 2, daytime: 3, evening: 3, overnight: 2 }, extra: [{ from: h(11), to: h(14), count: 1 }, { from: h(18), to: h(21), count: 1 }] }
     )
   };
-  // テスト用の店舗の雛形（深夜は1名、ピークの上乗せなし）。クルーの人数はこの雛形が 90〜95% 埋まるように決めている（CREW_COUNTS）
+  /*
+   * テスト用の店舗の雛形（ピークの上乗せなし）
+   * 深夜・早朝は2人体制（すき家の運用。深夜帯 22:00〜翌9:00 を2名、早朝 5:00〜9:00 は深夜の2名に朝帯1名を足して3名）
+   * クルーの人数は、この雛形を自店のクルーだけで 90〜95% 埋められるように決めている（CREW_COUNTS）
+   */
   var TEST_STORE_DAYS = makeDays(
-    { bands: { early: 1, morning: 1, daytime: 1, evening: 2, overnight: 1 }, extra: [] },
-    { bands: { early: 1, morning: 2, daytime: 1, evening: 2, overnight: 1 }, extra: [] }
+    { bands: { early: 1, morning: 1, daytime: 1, evening: 2, overnight: 2 }, extra: [] },
+    { bands: { early: 1, morning: 2, daytime: 1, evening: 2, overnight: 2 }, extra: [] }
   );
 
   var PERSONAL_SLOTS = 3;
@@ -175,12 +179,12 @@
   ];
   /*
    * 店舗ごとのクルーの人数（テストデータ）
-   * 各店舗の必要人数（雛形）に対して、その店舗のシフト作成の「仮配置案」で 90〜95% 埋まる人数にしてある
-   *   （2027年1月・店舗ごとに単独で作った場合。全店を続けて作ると、応援の人を先の店舗が使うぶん後の店舗は少し下がる）
+   * 各店舗の必要人数（雛形・深夜2人体制）を、自店のクルーだけの仮配置案で 90〜95% 埋められる人数（2027年1月で測定）
+   * 残りはヘルプ（ほかの店舗のクルー）で埋める
    * 確かめ方: tests/simulation.test.js「充足率」。雛形・パターン・希望の作り方を変えたら測り直す
    */
-  var CREW_COUNTS = { s11: 21, s12: 21, s3: 21, s1: 21, s2: 21, s9: 21, s5: 21, s13: 21, s6: 21, s14: 21 };
-  var CREW_DEFAULT = 21;
+  var CREW_COUNTS = { s11: 20, s12: 20, s3: 20, s1: 20, s2: 20, s9: 20, s5: 20, s13: 20, s6: 20, s14: 20 };
+  var CREW_DEFAULT = 20;
   /*
    * 手で操作するテスター（ログイン画面に出すのはこの5名だけ）。ほかのクルーは自動で応答するテスター
    * [店舗の並び順, 店舗の中の番号] → 番号ごとのパターン（PATTERNS[k % 13]）
@@ -197,6 +201,13 @@
     var c = counts || CREW_COUNTS;
     return c[locId] != null ? c[locId] : (CREW_COUNTS[locId] != null ? CREW_COUNTS[locId] : CREW_DEFAULT);
   }
+  /*
+   * 店舗の中でのパターンの並び（k 番目の人 → パターン）。どの店舗も同じ並び
+   * 0〜12 で13パターンを1人ずつ。13 以降は深夜帯（朝帯）の人を厚くする
+   *   深夜帯 22:00〜翌9:00 を2人体制で回すと、必要な人時の半分ほどが深夜になるため
+   */
+  var PATTERN_SEQ = ['early', 'morning', 'afternoon', 'evening', 'overnight', 'all', 'specificDays', 'noWeekend', 'noWeekday', 'exception', 'unsubmitted', 'submitted', 'late',
+    'overnight', 'overnight', 'overnight', 'evening', 'overnight', 'overnight', 'overnight', 'overnight', 'morning', 'overnight', 'afternoon', 'overnight', 'evening'];
   // 架空の氏名（実在の従業員情報は使わない）
   var SURNAMES = ['青木', '石田', '上野', '江口', '大野', '加藤', '木村', '工藤', '小池', '斉藤', '佐野', '清水', '杉山', '高田', '千葉', '土屋', '中川', '西村', '野口', '橋本', '平野', '藤井', '松本', '宮田', '森'];
   var GIVEN = ['陽菜', '蓮', '結衣', '湊', '美咲', '颯太', '葵', '大和', '凛', '悠真', '咲', '陸', '芽衣', '樹', '彩', '翔', '真央', '健', '七海', '拓海', '花', '優斗', '楓', '亮', '詩織', '駿', '菜々', '航', '紗希', '誠'];
@@ -222,7 +233,7 @@
       }
       cr();
       // パターンは店舗の中で順番に回す（どの店舗にも13パターンが混ざる）
-      var pat = PATTERNS[slots[i].k % PATTERNS.length];
+      var pat = PATTERNS.filter(function (x) { return x.key === PATTERN_SEQ[slots[i].k % PATTERN_SEQ.length]; })[0];
       users.push({
         id: 'c' + pad3(i + 1),
         testerId: 'T' + pad3(i + 1),
@@ -283,6 +294,69 @@
   // その日（前日の日跨ぎを含む）にかかる例外
   function overridesOn(state, locationId, date) {
     return (state.overrides || []).filter(function (o) { return o.locationId === locationId && E.onDayAxis(o, date); });
+  }
+  // 自店のクルー（所属がこの店舗の人）。仮配置案の1段目はこの人たちだけで組む
+  function homeCrew(state, locationId) {
+    return state.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === locationId; });
+  }
+  /*
+   * 2段目（ヘルプ）: 自店で埋まらない時間を、ほかの店舗のクルーで埋める
+   *   本人の設定でヘルプを受けない人・今月の上限に達した人は除く。応援登録している人を優先する
+   *   入れた勤務には help: true と helpFrom（所属店舗）を付ける
+   */
+  // 仮配置案の判定に使う勤務だけに絞る（この店舗の前後の日と、候補の人のその週と前後の日）。結果は同じで、計算がずっと軽くなる
+  function nearFor(work, locId, date, users) {
+    var ids = {};
+    users.forEach(function (u) { ids[u.id] = true; });
+    var week = E.weekDates(date);
+    var lo = E.addDays(week[0], -1);
+    var hi = E.addDays(week[6], 1);
+    var d0 = E.addDays(date, -1);
+    var d1 = E.addDays(date, 1);
+    return work.filter(function (a) {
+      if (a.locationId === locId && a.date >= d0 && a.date <= d1) return true;
+      return ids[a.userId] && a.date >= lo && a.date <= hi;
+    });
+  }
+  function helpFill(state, locId, date, work, ng) {
+    var used = {};
+    work.forEach(function (a) { if (a.help && a.date.slice(0, 7) === date.slice(0, 7)) used[a.userId] = (used[a.userId] || 0) + 1; });
+    var cands = state.users.filter(function (u) {
+      if (u.role !== 'employee' || u.homeLocationId === locId) return false;
+      // その日に希望がある人だけ（計算を軽くする）
+      var rec = state.availability[u.id + '|' + date];
+      if (!rec || rec.status === 'unavailable') return false;
+      var p = state.profiles[u.id] || {};
+      if (p.helpPref === 'no') return false;
+      if (p.helpPref === 'limited' && (used[u.id] || 0) >= (p.helpMax || 0)) return false;
+      return true;
+    });
+    var ctx = { users: cands, availability: state.availability, assignments: nearFor(work, locId, date, cands), ngFn: ng };
+    return E.autoFill(ctx, locId, date, requirementsFor(state, locId, date), {
+      capFor: capFor(state),
+      bonus: function (u) { return u.supportLocationIds.indexOf(locId) >= 0 ? 400 : 0; }
+    }).map(function (a) { a.help = true; a.helpFrom = state.users.filter(function (u) { return u.id === a.userId; })[0].homeLocationId; return a; });
+  }
+  /*
+   * ヘルプで入れた勤務を、出ているヘルプ要請に結びつける（同じ店舗・同じ日・時間が重なる要請の「決まった人」にする）
+   * 要請の人数に達したら、その要請は埋まった扱いになる（効果測定の「決定まで」の時間にも使う）
+   * state を書き換える（commit の中で呼ぶ）
+   */
+  function linkHelp(state, list, by) {
+    var n = 0;
+    list.forEach(function (a) {
+      if (!a.help) return;
+      var r = (state.helpRequests || []).filter(function (x) {
+        return x.status === 'open' && x.fromLoc === a.locationId && x.date === a.date && x.from < a.to && a.from < x.to && (x.helpers || []).length < x.count &&
+          !(x.helpers || []).some(function (h) { return h.uid === a.userId; });
+      })[0];
+      if (!r) return;
+      r.helpers = r.helpers || [];
+      r.helpers.push({ uid: a.userId, viaLoc: a.helpFrom, assignmentId: a.id, by: by || 'auto', at: nowIso() });
+      a.helpRequestId = r.id;
+      n++;
+    });
+    return n;
   }
   function usersForLocation(state, locationId) {
     return state.users.filter(function (u) {
@@ -371,6 +445,21 @@
    * 順番: 日付ごとに全店舗を回し、各店舗で 固定シフト → 仮配置案（応援の人を1つの店舗が先に使い切らないように）
    * 返り値: { add: [勤務], removed: 件数, stores: [{ loc, period, fixed, added, rate }] }（state は変えない）
    */
+  // 充足率（必要な人×時間のうち、配置で埋まっている割合）
+  function rateOf(state, loc, dates, assigns) {
+    var need = 0;
+    var have = 0;
+    var mine = assigns.filter(function (a) { return a.locationId === loc; });
+    dates.forEach(function (d) { var f = E.fill(requirementsFor(state, loc, d), mine, d); need += f.need; have += f.have; });
+    return need ? have / need : 1;
+  }
+  // 埋まっていない時間（日ごと）。[{ date, from, to, count }]
+  function gapsOf(state, loc, dates, assigns) {
+    var mine = assigns.filter(function (a) { return a.locationId === loc; });
+    var out = [];
+    dates.forEach(function (d) { E.shortages(requirementsFor(state, loc, d), mine, d).forEach(function (g) { out.push({ date: d, from: g.from, to: g.to, count: g.count }); }); });
+    return out;
+  }
   function planAll(state, opts) {
     opts = opts || {};
     var locs = activeLocations(state);
@@ -392,19 +481,69 @@
         E.expandFixed(state.fixedPatterns.filter(function (fp) { return fp.locationId === x.loc; }), [d], state.availability, work, ng).add.forEach(function (a) {
           a.status = 'draft'; work.push(a); added.push(a); x.fixed++;
         });
-        var ctx = { users: usersForLocation(state, x.loc), availability: state.availability, assignments: work, ngFn: ng };
+        var crew = homeCrew(state, x.loc);
+        var ctx = { users: crew, availability: state.availability, assignments: nearFor(work, x.loc, d, crew), ngFn: ng };
         E.autoFill(ctx, x.loc, d, requirementsFor(state, x.loc, d), { capFor: capFor(state) }).forEach(function (a) { work.push(a); added.push(a); x.added++; });
       });
     });
+    // 1段目（自店だけ）の充足率を残してから、2段目でヘルプを入れる
+    targets.forEach(function (x) { x.ownRate = rateOf(state, x.loc, x.dates, work); x.help = 0; });
+    if (opts.help) {
+      all.forEach(function (d) {
+        targets.forEach(function (x) {
+          if (x.dates.indexOf(d) < 0) return;
+          helpFill(state, x.loc, d, work, ng).forEach(function (a) { work.push(a); added.push(a); x.help++; });
+        });
+      });
+    }
     targets.forEach(function (x) {
-      var need = 0;
-      var have = 0;
-      var mine = work.filter(function (a) { return a.locationId === x.loc; });
-      x.dates.forEach(function (d) { var f = E.fill(requirementsFor(state, x.loc, d), mine, d); need += f.need; have += f.have; });
-      x.rate = need ? have / need : 1;
+      x.rate = rateOf(state, x.loc, x.dates, work);
+      x.gaps = gapsOf(state, x.loc, x.dates, work);
       delete x.dates;
     });
     return { add: added, removed: removed, stores: targets };
+  }
+
+  // ---------- 効果測定（試験運用で見る数字） ----------
+  /*
+   * 店舗・期間ごとの数字
+   *   submitRate: 締切までに提出した人の割合 / ownRate: 自店のクルーだけの充足率 / rate: ヘルプを含めた充足率
+   *   unfilledHours: 埋まっていない人時 / helpN・helpFilled: その期間のヘルプ要請の数・埋まった数
+   *   helpLeadH: ヘルプ要請から埋まるまでの時間（中央値・時間） / buildH: 直近の「仮配置案 → 公開」にかかった時間（時間）
+   */
+  function metrics(state, loc, p) {
+    var dates = E.periodDates(p);
+    var crew = homeCrew(state, loc);
+    var dl = Date.parse(deadlineOf(state, loc, p));
+    var onTime = crew.filter(function (u) { var s = submissionFor(state, u.id, p); return s && s.submittedAt && Date.parse(s.submittedAt) <= dl; }).length;
+    var mine = state.assignments.filter(function (a) { return a.locationId === loc; });
+    var need = 0;
+    var have = 0;
+    dates.forEach(function (d) { var f = E.fill(requirementsFor(state, loc, d), mine, d); need += f.need; have += f.have; });
+    var helps = (state.helpRequests || []).filter(function (r) { return r.fromLoc === loc && r.date >= p.start && r.date <= p.end; });
+    var leads = helps.filter(function (r) { return (r.helpers || []).length >= r.count; }).map(function (r) {
+      var last = Math.max.apply(null, r.helpers.map(function (x) { return Date.parse(x.at); }));
+      return (last - Date.parse(r.at)) / 3600000;
+    }).sort(function (a, b) { return a - b; });
+    // 直近の「仮配置案（または全店舗の仮シフト）」から「公開」までの時間
+    var buildH = null;
+    var acts = state.audit.filter(function (x) { return (x.loc === loc || x.loc === '*') && (x.type === 'hAuto' || x.type === 'hPublish'); }).slice().reverse();
+    var start = null;
+    acts.forEach(function (x) {
+      if (x.type === 'hAuto' && start == null) start = Date.parse(x.at);
+      if (x.type === 'hPublish' && x.loc === loc && start != null) { buildH = (Date.parse(x.at) - start) / 3600000; start = null; }
+    });
+    return {
+      crew: crew.length,
+      submitRate: crew.length ? onTime / crew.length : 0,
+      ownRate: rateOf(state, loc, dates, state.assignments.filter(function (a) { return !a.help; })),
+      rate: need ? have / need : 1,
+      unfilledHours: (need - have) / 4,
+      helpN: helps.length,
+      helpFilled: helps.filter(function (r) { return (r.helpers || []).length >= r.count; }).length,
+      helpLeadH: leads.length ? leads[Math.floor(leads.length / 2)] : null,
+      buildH: buildH
+    };
   }
 
   // ---------- 通知（クールタイムを保存側で判定） ----------
@@ -446,7 +585,7 @@
     var pat = PATTERNS.filter(function (x) { return x.key === u.pattern; })[0];
     var base = state.seedMonth || state.currentMonth;
     var di = Math.round((Date.parse(d + 'T00:00:00Z') - Date.parse(base + '-01T00:00:00Z')) / 86400000);
-    var idx = di + 7 * ((Number(sk[0]) * 10) % 12);
+    var idx = di + 7 * ((Number(sk[0]) * 7) % 12);
     var r;
     if (di >= 0 && idx < 62 + 7 * 12) {
       var avr = crewRng(200, Number(sk[1]));
@@ -575,7 +714,7 @@
         E.expandFixed(state.fixedPatterns.filter(function (p) { return p.locationId === loc.id; }), [d], state.availability, state.assignments, ng).add.forEach(function (a) {
           a.id = 'as' + state.nextId++; a.status = 'published'; state.assignments.push(a);
         });
-        var ctx = { users: usersForLocation(state, loc.id), availability: state.availability, assignments: state.assignments, ngFn: ng };
+        var ctx = { users: homeCrew(state, loc.id), availability: state.availability, assignments: state.assignments, ngFn: ng };
         E.autoFill(ctx, loc.id, d, requirementsFor(state, loc.id, d), { capFor: capFor(state) }).forEach(function (a) {
           // 欠員の表示を試せるよう、ごく一部は配置しないでおく（急な欠員の想定）
           if (rand() < 0.05) return;
@@ -612,7 +751,8 @@
     // ワンオペの例外（テスト用）: 1店目の来月最初の水曜 2:00〜5:00
     var wed = shiftMonth(state.currentMonth, 1) + '-01';
     while (E.weekday(wed) !== 3) wed = E.addDays(wed, 1);
-    state.overrides.push({ id: 'ov1', locationId: locations[0].id, date: wed, from: h(2), to: h(5), count: 1, kind: 'oneop' });
+    // 例外の例: 来月の最初の水曜、客の少ない 15:00〜17:00 だけワンオペ（深夜・早朝は2人体制なのでワンオペにしない）
+    state.overrides.push({ id: 'ov1', locationId: locations[0].id, date: wed, from: h(15), to: h(17), count: 1, kind: 'oneop' });
     return state;
   }
   function seed() {
@@ -733,6 +873,7 @@
     PATTERNS: PATTERNS,
     CREW_COUNTS: CREW_COUNTS,
     planAll: planAll,
+    metrics: metrics,
     isBot: isBot,
     load: function () {
       var s = read();
@@ -816,6 +957,12 @@
     requirementsFor: requirementsFor,
     overridesOn: overridesOn,
     usersForLocation: usersForLocation,
+    homeCrew: homeCrew,
+    helpFill: helpFill,
+    linkHelp: linkHelp,
+    nearFor: nearFor,
+    rateOf: rateOf,
+    gapsOf: gapsOf,
     enabledStamps: enabledStamps,
     stampRanges: stampRanges,
     locationById: locationById,

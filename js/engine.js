@@ -452,7 +452,7 @@
             if (availabilityFor(ctx.availability, u.id, test.date, test.from, test.to, ctx.ngFn) === 'unavailable') return;
             if (conflictsFor(current.filter(function (x) { return x !== plan.extend; }), test).length) return;
             var gain = plan.extend ? (plan.to - plan.from) - (plan.extend.to - plan.extend.from) : plan.to - plan.from;
-            var score = Math.min(gain, gap.to - gap.from) * 10 + (s.pref ? 300 : 0) + (u.homeLocationId === locationId ? 200 : 0) + (plan.extend ? 150 : 0) - minutesFor(current, u.id, week) / 6;
+            var score = Math.min(gain, gap.to - gap.from) * 10 + (s.pref ? 300 : 0) + (u.homeLocationId === locationId ? 200 : 0) + (plan.extend ? 150 : 0) - minutesFor(current, u.id, week) / 6 + (opts.bonus ? opts.bonus(u) : 0);
             if (!best || score > best.score) best = { score: score, userId: u.id, plan: plan };
           });
         });
