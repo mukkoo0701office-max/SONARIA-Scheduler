@@ -18,8 +18,13 @@
   var VERSION = 5;
   var memory = null; // localStorage が使えないときの退避先
   var nowOverride = null; // テスト用の「現在時刻」（保存しない）
+  var CLOCK_KEY = 'sonaria.testClock'; // テスト環境だけ: 時刻を進めるためのずれ（ミリ秒）
 
-  function now() { return nowOverride != null ? nowOverride : Date.now(); }
+  function clockOffset() {
+    if (!isTestEnv()) return 0;
+    try { return Number(window.localStorage.getItem(CLOCK_KEY)) || 0; } catch (e) { return 0; }
+  }
+  function now() { return nowOverride != null ? nowOverride : Date.now() + clockOffset(); }
   function todayTokyo() { return E.jstParts(now()).date; }
   function nowIso() { return new Date(now()).toISOString(); }
   function shiftMonth(ym, n) {
@@ -132,6 +137,14 @@
    *   remind: 未提出者への催促 24時間 / help: ヘルプ募集 3時間 / publish: シフト確定通知 同じ確定版につき1回 / broadcast: その他の一斉通知 1時間
    */
   var COOLDOWNS = { remind: 24, help: 3, publish: null, broadcast: 1 };
+  /*
+   * シフト回収のスケジュール（初期値）。day は回収する週の月曜を 0 とした日、min はその日の 0:00 からの分
+   *   回収（木）9:00 → 締切（土）翌1:00 → 再回収（翌週の月）9:00 まで → 再回収の締切（月）翌1:00
+   *   回収する週 = 期間の開始日を含む週の2週前
+   */
+  var COLLECTION = { weeksBefore: 2, collect: { day: 3, min: 540 }, deadline: { day: 5, min: 1500 }, recollect: { day: 7, min: 540 }, recollectDeadline: { day: 7, min: 1500 } };
+  // 同じ案件（期間・要請）には1回だけ送る種類
+  var ONCE_TYPES = ['publish', 'collect', 'recollect', 'assigned'];
 
   // 雛形: 曜日（0=日〜6=土）ごとの、帯の人数＋細かい時間帯の追加人数
   function makeDays(weekdayCfg, weekendCfg) {
@@ -286,9 +299,11 @@
   }
   function defaultProfile() { return { hiddenStamps: [], ngDays: [], dayExceptions: {} }; }
   function enabledStamps(state) { return state.settings.stamps.filter(function (s) { return s.enabled; }); }
+  function nightOneop(o) { return o.count === 1 && (o.from < 540 || o.to > 1320); }
   function requirementsFor(state, locationId, date) {
     var base = E.buildRequirements(state.templates[locationId], enabledStamps(state), date);
-    var ov = (state.overrides || []).filter(function (o) { return o.locationId === locationId; });
+    // 深夜・早朝（22:00〜翌9:00）にかかるワンオペの例外は使わない（深夜帯のワンオペは禁止）
+    var ov = (state.overrides || []).filter(function (o) { return o.locationId === locationId && !nightOneop(o); });
     return E.applyOverrides(base, ov, date);
   }
   // その日（前日の日跨ぎを含む）にかかる例外
@@ -366,12 +381,13 @@
 
   // ---------- 期限（日時） ----------
   // 期間の締切（ISO・日本時間）。期間ごとの変更・延長があればそれを使う
+  // 締切は GM の回収スケジュールで決まる（期間ごとの変更・延長があればそれを優先）
   function deadlineOf(state, locationId, p) {
     var ov = (state.periodDeadlines || {})[locationId + '|' + p.id];
     if (ov) return ov;
-    var l = locationById(state, locationId);
-    return E.periodDeadlineAt(p, l.leadDays, l.deadlineMin == null ? h(24) : l.deadlineMin);
+    return collectionOf(state, p).deadline;
   }
+  function collectionOf(state, p) { return E.collectionTimes(p, (state.settings && state.settings.collection) || COLLECTION); }
   // シフト確定予定（ISO）
   function publishPlanOf(state, locationId, p) {
     var ov = (state.publishPlans || {})[locationId + '|' + p.id];
@@ -386,9 +402,17 @@
   }
   function isClosed(state, locationId, p) { return E.isPast(deadlineOf(state, locationId, p), now()); }
   // 期限後の提出を管理者が許可しているか（全員 or 対象者）
+  // 再回収を送った人は、再回収の締切まで提出できる
   function lateAllowed(state, locationId, p, userId) {
     var la = (state.lateAllow || {})[locationId + '|' + p.id];
-    return !!la && (la.all || (la.uids || []).indexOf(userId) >= 0);
+    if (!la) return false;
+    if (la.all || (la.uids || []).indexOf(userId) >= 0) return true;
+    return !!la.recollect && la.recollect.uids.indexOf(userId) >= 0 && !E.isPast(la.recollect.until, now());
+  }
+  // 再回収できる期間か（締切を過ぎ、再回収の締切の前）
+  function inRecollect(state, locationId, p) {
+    var c = collectionOf(state, p);
+    return isClosed(state, locationId, p) && !E.isPast(c.recollectDeadline, now());
   }
   function canSubmit(state, user, p) {
     return !isClosed(state, user.homeLocationId, p) || lateAllowed(state, user.homeLocationId, p, user.id);
@@ -549,7 +573,7 @@
   // ---------- 通知（クールタイムを保存側で判定） ----------
   function cooldownMs(state, type) {
     var cd = (state.settings.cooldowns || COOLDOWNS)[type];
-    if (type === 'publish') return Infinity; // 同じ確定版には1回だけ
+    if (ONCE_TYPES.indexOf(type) >= 0) return Infinity; // 同じ確定版・同じ期間の回収には1回だけ
     return (cd == null ? COOLDOWNS[type] || 1 : cd) * 3600000;
   }
   function uniq(list) { return list.filter(function (x, i) { return list.indexOf(x) === i; }); }
@@ -609,17 +633,22 @@
     if (!isTestEnv()) return out;
     var at = now() + 1000;
     var period = null;
-    if (msg.type === 'remind' && msg.caseKey) {
+    if ((msg.type === 'remind' || msg.type === 'collect' || msg.type === 'recollect') && msg.caseKey) {
       var parts = String(msg.caseKey).split(':');
       period = E.periodOf(parts[0], parts[1]);
     }
+    var hseed = 0;
+    String(msg.caseKey || '').split('').forEach(function (ch) { hseed = (hseed * 31 + ch.charCodeAt(0)) | 0; });
     var help = msg.type === 'help' && msg.meta ? state.helpRequests.filter(function (r) { return r.id === msg.meta.helpId; })[0] : null;
     msg.to.forEach(function (uid) {
       var u = state.users.filter(function (x) { return x.id === uid; })[0];
       if (!isBot(u)) return;
       msg.readBy[uid] = new Date(at).toISOString();
       out.read++;
-      if (period && canSubmit(state, u, period)) {
+      // 最初の回収では「希望未提出」「期限超過」パターンの人は出さない（再回収・催促で出す）
+      var skipFirst = msg.type === 'collect' && (u.pattern === 'unsubmitted' || u.pattern === 'late');
+      var subd = period && submissionFor(state, uid, period);
+      if (period && !skipFirst && !(subd && subd.submittedAt) && canSubmit(state, u, period)) {
         var prof = state.profiles[uid] || {};
         E.periodDates(period).forEach(function (d) {
           var key = uid + '|' + d;
@@ -632,7 +661,16 @@
       }
       if (help && !helpBlocked(state, uid, help.date)) {
         var sk = u.seedKey.split(':');
-        if (crewRng(400 + Number(sk[0]), Number(sk[1]))() < 0.6) {
+        var roll = crewRng(400 + Number(sk[0]) + hseed, Number(sk[1]))();
+        // ヘルプの再募集（希望を出していない人にも送る）: 入れる人（重ならない・勤務不可でない・週の上限内）のおよそ4割が応募
+        var ok = true;
+        if (msg.meta && msg.meta.reinfo) {
+          var probe = { id: '__v', userId: uid, date: help.date, from: help.from, to: help.to };
+          var cap = capFor(state)(u);
+          ok = !E.conflictsFor(state.assignments, probe).length && !E.isNgDay(state.profiles[uid], help.date) &&
+            (!cap || E.minutesFor(state.assignments, uid, E.weekDates(help.date)) + (help.to - help.from) <= cap * 1.2);
+        }
+        if (ok && roll < (msg.meta && msg.meta.reinfo ? 0.4 : 0.6)) {
           help.volunteers = (help.volunteers || []).filter(function (v) { return v.uid !== uid; });
           help.volunteers.push({ uid: uid, at: new Date(at).toISOString(), status: 'pending', auto: true });
           out.volunteered++;
@@ -745,7 +783,7 @@
       availability: {}, submissions: {}, profiles: {}, templates: { hq: clone(HQ_TEMPLATE) },
       overrides: [], personalStamps: {}, assignments: [], requests: [], messages: [], helpRequests: [], fixedPatterns: [],
       notifyLog: [], periodDeadlines: {}, publishPlans: {}, lateAllow: {}, audit: [], nextId: 1,
-      settings: { step: 30, stamps: clone(STAMPS), stampsVersion: 3, allColor: 'lime', personalColor: 'pink', allRange: clone(ALL_RANGE), roles: clone(ROLES), amPerms: clone(AM_PERMS), cooldowns: clone(COOLDOWNS) }
+      settings: { step: 30, stamps: clone(STAMPS), stampsVersion: 3, allColor: 'lime', personalColor: 'pink', allRange: clone(ALL_RANGE), roles: clone(ROLES), amPerms: clone(AM_PERMS), cooldowns: clone(COOLDOWNS), collection: clone(COLLECTION) }
     };
     locations.forEach(function (l) { state.templates[l.id] = { copiedFrom: 'hq', days: clone(TEST_STORE_DAYS) }; });
     // ワンオペの例外（テスト用）: 1店目の来月最初の水曜 2:00〜5:00
@@ -859,6 +897,205 @@
     memory = state;
     try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* 保存できない環境では、この画面の中だけで保持する */ }
   }
+  /*
+   * 通知を1件送る（保存はしない。send / sendMany から使う）
+   * クールタイムの判定 → メッセージ・送信履歴を足す → テスト環境ならテスターが返す
+   */
+  function sendInto(latest, req, audit) {
+    var st = cooldownStatus(latest, req);
+    if (!st.send.length) return { sent: [], blocked: st.blocked, nextAt: st.nextAt, bot: null };
+    var at = now();
+    var msg = { id: 'msg' + latest.nextId++, type: req.type, caseKey: req.caseKey, version: req.version, locationId: req.loc, fromName: req.fromName, to: st.send.slice(), text: req.text, at: new Date(at).toISOString(), readBy: {}, meta: req.meta || null };
+    latest.messages.unshift(msg);
+    // テスト環境: 自動で応答するテスターがすぐに返す
+    var bot = botReply(latest, msg);
+    st.send.forEach(function (uid) { latest.notifyLog.push({ type: req.type, loc: req.loc, caseKey: req.caseKey, uid: uid, at: at, version: req.version }); });
+    // 送信履歴は60日分を残す
+    latest.notifyLog = latest.notifyLog.filter(function (e) { return e.at > at - 60 * 86400000; });
+    if (latest.messages.length > 2000) latest.messages.length = 2000;
+    if (audit) { audit.detail = (audit.detail || '') + ' → ' + st.send.length + '名'; addAudit(latest, audit); }
+    if (bot.submitted || bot.volunteered) addAudit(latest, { type: 'hBot', loc: req.loc, actor: 'テスター（自動）', detail: '提出 ' + bot.submitted + '名・応募 ' + bot.volunteered + '名' });
+    return { sent: st.send, blocked: st.blocked, nextAt: st.nextAt, bot: bot };
+  }
+
+  // 店舗の、いま見るべき期間の並び（1つ前の期間から先へ）
+  function nearPeriods(state, loc, n) {
+    var p = E.shiftPeriod(openPeriod(state, loc), -2);
+    var out = [];
+    for (var i = 0; i < (n || 5); i++) { out.push(p); p = E.shiftPeriod(p, 1); }
+    return out;
+  }
+  function fmtShort(iso) {
+    var p = E.deadlineParts(iso);
+    var wd = ['日', '月', '火', '水', '木', '金', '土'][E.weekday(p.date)];
+    return Number(p.date.slice(5, 7)) + '月' + Number(p.date.slice(8)) + '日(' + wd + ') ' + (p.minutes === DAY_MIN ? '24:00' : pad2(Math.floor(p.minutes / 60)) + ':' + pad2(p.minutes % 60));
+  }
+  var DAY_MIN = 1440;
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  /*
+   * 時刻が来た「回収」を送る（自動）。回収の時刻を過ぎ、締切の前の期間について、店舗のクルー全員に1回だけ
+   * 試作版は画面を開いたとき・時刻を進めたときに呼ぶ。// TODO: 本番はサーバーの定期実行で送る
+   * 返り値: { ok, sent: 件数, state }
+   */
+  function tick(state) {
+    var latest = read() || state;
+    var reqs = [];
+    activeLocations(latest).forEach(function (l) {
+      nearPeriods(latest, l.id, 6).forEach(function (p) {
+        var c = collectionOf(latest, p);
+        if (!E.isPast(c.collectAt, now()) || isClosed(latest, l.id, p)) return;
+        var to = homeCrew(latest, l.id).map(function (u) { return u.id; });
+        if (!to.length) return;
+        reqs.push({ type: 'collect', loc: l.id, caseKey: p.id, to: to, fromName: 'システム', text: 'シフト希望の回収を始めました（' + periodText(p) + '）。提出期限は ' + fmtShort(deadlineOf(latest, l.id, p)) + ' です。' });
+      });
+    });
+    if (!reqs.length) return { ok: false, sent: 0, state: latest };
+    var n = 0;
+    reqs.forEach(function (q) { n += sendInto(latest, q, null).sent.length; });
+    if (!n) return { ok: false, sent: 0, state: latest };
+    addAudit(latest, { type: 'hCollect', loc: '*', actor: 'システム（自動）', detail: '回収 → ' + n + '名' });
+    latest.rev += 1;
+    write(latest);
+    return { ok: true, sent: n, state: latest };
+  }
+  function periodText(p) {
+    if (p.unit === 'month') return Number(p.start.slice(5, 7)) + '月';
+    return Number(p.start.slice(5, 7)) + '/' + Number(p.start.slice(8)) + '〜' + Number(p.end.slice(5, 7)) + '/' + Number(p.end.slice(8));
+  }
+  // 再回収の対象: 締切を過ぎ再回収の締切の前の期間で、まだ提出していないクルー（店舗ごと）
+  function recollectTargets(state) {
+    var out = [];
+    activeLocations(state).forEach(function (l) {
+      nearPeriods(state, l.id, 6).forEach(function (p) {
+        if (!inRecollect(state, l.id, p)) return;
+        var uids = homeCrew(state, l.id).filter(function (u) { var s = submissionFor(state, u.id, p); return !(s && s.submittedAt); }).map(function (u) { return u.id; });
+        if (uids.length) out.push({ loc: l.id, period: p, uids: uids, until: collectionOf(state, p).recollectDeadline, by: collectionOf(state, p).recollectAt });
+      });
+    });
+    return out;
+  }
+  /*
+   * 全店舗の未提出者に、まとめて再回収を送る（GM の1ボタン）
+   * 送った人は再回収の締切まで提出できる（lateAllow.recollect）
+   */
+  function recollectAll(state, fromName) {
+    var latest = read() || state;
+    if (latest.rev !== state.rev) return { ok: false, stale: true, state: latest };
+    var targets = recollectTargets(latest);
+    if (!targets.length) return { ok: false, stores: 0, sent: 0, state: latest };
+    var n = 0;
+    var bot = 0;
+    targets.forEach(function (x) {
+      var key = x.loc + '|' + x.period.id;
+      var la = latest.lateAllow[key] = latest.lateAllow[key] || { all: false, uids: [] };
+      la.recollect = { until: x.until, uids: uniq((la.recollect ? la.recollect.uids : []).concat(x.uids)) };
+      var r = sendInto(latest, { type: 'recollect', loc: x.loc, caseKey: x.period.id, to: x.uids, fromName: fromName, text: '【再回収】' + periodText(x.period) + 'のシフト希望がまだ提出されていません。' + fmtShort(x.until) + 'までに提出してください。' }, null);
+      n += r.sent.length;
+      if (r.bot) bot += r.bot.submitted;
+    });
+    addAudit(latest, { type: 'hCollect', loc: '*', actor: fromName, detail: '再回収（全店舗）' + targets.length + '店 → ' + n + '名' });
+    latest.rev += 1;
+    write(latest);
+    return { ok: n > 0, stores: targets.length, sent: n, bot: bot, state: latest };
+  }
+
+  /*
+   * 4段目: GM がヘルプを再募集する（全店舗の残りの不足）
+   *   不足（30分以上）ごとにヘルプ要請を作り（同じ日・時間の要請があれば使う）、
+   *   ほかの店舗のクルーのうち入れる人（ヘルプを受けない・上限・重なる・勤務不可の人を除く）に、希望が無くても知らせる
+   * opts.periods: { loc: period }（無ければ店舗ごとの受付中の期間）
+   */
+  var REINFO_MAX = 15;
+  function helpReinfo(state, fromName, opts) {
+    var latest = read() || state;
+    if (latest.rev !== state.rev) return { ok: false, stale: true, state: latest };
+    opts = opts || {};
+    var reqs = [];
+    var created = 0;
+    var byUser = {};
+    latest.assignments.forEach(function (a) { (byUser[a.userId] = byUser[a.userId] || []).push(a); });
+    activeLocations(latest).forEach(function (l) {
+      var p = (opts.periods && opts.periods[l.id]) || openPeriod(latest, l.id);
+      gapsOf(latest, l.id, E.periodDates(p), latest.assignments).forEach(function (g0) {
+        if (g0.date < todayTokyo()) return;
+        // 短い不足（2時間未満）は、前後を足して2時間の募集にする（15分だけの勤務は頼めないため）
+        var g = { date: g0.date, from: g0.from, to: g0.to, count: g0.count };
+        if (g.to - g.from < 120) { g.to = Math.min(g.from + 120, 1440 + 540); if (g.to - g.from < 120) g.from = g.to - 120; }
+        var r = latest.helpRequests.filter(function (x) { return x.status === 'open' && x.fromLoc === l.id && x.date === g.date && x.from === g.from && x.to === g.to; })[0];
+        if (!r) {
+          var dl = E.jstAt(g.date, 0);
+          if (E.isPast(dl, now())) dl = E.jstAt(g.date, g.from);
+          r = { id: 'help' + latest.nextId++, fromLoc: l.id, toGM: true, date: g.date, from: g.from, to: g.to, count: g.count, note: 'ヘルプの再募集（GM）', status: 'open', createdBy: fromName, at: nowIso(), deadlineAt: dl, helpers: [], volunteers: [] };
+          latest.helpRequests.unshift(r);
+          created++;
+        }
+        // 入れる人を、応援登録している人 → 今週の勤務が少ない人 の順に選び、要請ごとに最大 REINFO_MAX 名へ送る（送りすぎない）
+        var wk = E.weekDates(g.date);
+        var to = latest.users.filter(function (u) {
+          if (u.role !== 'employee' || u.homeLocationId === l.id) return false;
+          if (helpBlocked(latest, u.id, g.date)) return false;
+          if (E.isNgDay(latest.profiles[u.id], g.date)) return false;
+          return !E.conflictsFor(byUser[u.id] || [], { id: '__r', userId: u.id, date: g.date, from: g.from, to: g.to }).length;
+        }).map(function (u) {
+          return { id: u.id, sup: u.supportLocationIds.indexOf(l.id) >= 0 ? 0 : 1, wk: E.minutesFor(byUser[u.id] || [], u.id, wk) };
+        }).sort(function (a, b) { return a.sup - b.sup || a.wk - b.wk || (a.id < b.id ? -1 : 1); }).slice(0, REINFO_MAX).map(function (x) { return x.id; });
+        if (to.length) reqs.push({ type: 'help', loc: l.id, caseKey: r.id, to: to, fromName: fromName, meta: { helpId: r.id, reinfo: true }, text: '【ヘルプ募集】' + (l.name.ja || l.name).replace('すき家 ', '') + ' ' + Number(g.date.slice(5, 7)) + '/' + Number(g.date.slice(8)) + ' ' + pad2(Math.floor(g.from / 60) % 24) + ':' + pad2(g.from % 60) + '〜' + pad2(Math.floor(g.to / 60) % 24) + ':' + pad2(g.to % 60) + '（' + g.count + '名）。入れる方は応募してください。' });
+      });
+    });
+    var n = 0;
+    var vol = 0;
+    reqs.forEach(function (q) { var r = sendInto(latest, q, null); n += r.sent.length; if (r.bot) vol += r.bot.volunteered; });
+    if (!created && !n) return { ok: false, requests: 0, sent: 0, state: latest };
+    addAudit(latest, { type: 'hHelp', loc: '*', actor: fromName, detail: 'ヘルプの再募集（全店舗）要請 ' + reqs.length + '件 → ' + n + '名' });
+    latest.rev += 1;
+    write(latest);
+    return { ok: true, requests: reqs.length, created: created, sent: n, volunteered: vol, state: latest };
+  }
+
+  /*
+   * 応募者でまとめて埋める（GM）。出ているヘルプ要請ごとに、応募者を
+   * 応援登録している人 → 今週の勤務が少ない人 の順に、要請の人数まで仮配置する（重なる・勤務不可・上限の人は飛ばす）
+   * 決まった人にはお知らせを送る
+   */
+  function acceptVolunteers(state, actor) {
+    var latest = read() || state;
+    if (latest.rev !== state.rev) return { ok: false, stale: true, state: latest };
+    var placed = 0;
+    var notes = [];
+    latest.helpRequests.forEach(function (r) {
+      if (r.status !== 'open' || r.date < todayTokyo()) return;
+      var need = r.count - (r.helpers || []).length;
+      if (need <= 0) return;
+      var vols = (r.volunteers || []).filter(function (v) { return v.status === 'pending'; }).map(function (v) { return latest.users.filter(function (u) { return u.id === v.uid; })[0]; }).filter(Boolean);
+      vols.sort(function (a, b) {
+        var sa = a.supportLocationIds.indexOf(r.fromLoc) >= 0 ? 0 : 1;
+        var sb = b.supportLocationIds.indexOf(r.fromLoc) >= 0 ? 0 : 1;
+        var wk = E.weekDates(r.date);
+        return sa - sb || E.minutesFor(latest.assignments, a.id, wk) - E.minutesFor(latest.assignments, b.id, wk);
+      });
+      vols.forEach(function (u) {
+        if (need <= 0) return;
+        if (helpBlocked(latest, u.id, r.date) || E.isNgDay(latest.profiles[u.id], r.date)) return;
+        var a = { id: 'as' + latest.nextId++, userId: u.id, locationId: r.fromLoc, date: r.date, from: r.from, to: r.to, status: 'draft', help: true, helpFrom: u.homeLocationId, helpRequestId: r.id, breaks: E.defaultBreaks(r.from, r.to) };
+        if (E.conflictsFor(latest.assignments, a).length) return;
+        latest.assignments.push(a);
+        r.helpers = r.helpers || [];
+        r.helpers.push({ uid: u.id, viaLoc: u.homeLocationId, assignmentId: a.id, by: 'gm', at: nowIso() });
+        r.volunteers.forEach(function (v) { if (v.uid === u.id) v.status = 'accepted'; });
+        notes.push({ type: 'assigned', loc: r.fromLoc, caseKey: r.id + ':' + u.id, to: [u.id], fromName: actor, text: 'ヘルプが決まりました：' + Number(r.date.slice(5, 7)) + '/' + Number(r.date.slice(8)) + ' ' + pad2(Math.floor(r.from / 60) % 24) + ':' + pad2(r.from % 60) + '〜' + pad2(Math.floor(r.to / 60) % 24) + ':' + pad2(r.to % 60) + '（仮配置。公開されたら確定です）' });
+        need--;
+        placed++;
+      });
+    });
+    if (!placed) return { ok: false, placed: 0, state: latest };
+    notes.forEach(function (q) { sendInto(latest, q, null); });
+    addAudit(latest, { type: 'hHelp', loc: '*', actor: actor, detail: '応募者でまとめて埋める +' + placed });
+    latest.rev += 1;
+    write(latest);
+    return { ok: true, placed: placed, state: latest };
+  }
+
   function addAudit(state, audit) {
     if (!audit) return;
     audit.at = nowIso();
@@ -873,6 +1110,7 @@
     PATTERNS: PATTERNS,
     CREW_COUNTS: CREW_COUNTS,
     planAll: planAll,
+    nightOneop: nightOneop,
     metrics: metrics,
     isBot: isBot,
     load: function () {
@@ -882,6 +1120,7 @@
       ['helpRequests', 'fixedPatterns', 'notifyLog'].forEach(function (f) { if (!s[f]) s[f] = []; });
       ['periodDeadlines', 'publishPlans', 'lateAllow'].forEach(function (f) { if (!s[f]) s[f] = {}; });
       if (!s.settings.cooldowns) s.settings.cooldowns = clone(COOLDOWNS);
+      if (!s.settings.collection) s.settings.collection = clone(COLLECTION);
       s.users.forEach(function (u) { if (u.role === 'employee' && !s.profiles[u.id]) s.profiles[u.id] = defaultProfile(); });
       s.today = todayTokyo();
       return s;
@@ -909,22 +1148,34 @@
     send: function (state, req, audit) {
       var latest = read() || state;
       if (latest.rev !== state.rev) return { ok: false, stale: true, sent: [], blocked: [], state: latest };
-      var st = cooldownStatus(latest, req);
-      if (!st.send.length) return { ok: false, sent: [], blocked: st.blocked, nextAt: st.nextAt, state: latest };
-      var at = now();
-      var msg = { id: 'msg' + latest.nextId++, type: req.type, caseKey: req.caseKey, version: req.version, locationId: req.loc, fromName: req.fromName, to: st.send.slice(), text: req.text, at: new Date(at).toISOString(), readBy: {}, meta: req.meta || null };
-      latest.messages.unshift(msg);
-      // テスト環境: 自動で応答するテスターがすぐに返す
-      var bot = botReply(latest, msg);
-      st.send.forEach(function (uid) { latest.notifyLog.push({ type: req.type, loc: req.loc, caseKey: req.caseKey, uid: uid, at: at, version: req.version }); });
-      // 送信履歴は60日分を残す
-      latest.notifyLog = latest.notifyLog.filter(function (e) { return e.at > at - 60 * 86400000; });
+      var r = sendInto(latest, req, audit);
+      if (!r.sent.length) return { ok: false, sent: [], blocked: r.blocked, nextAt: r.nextAt, state: latest };
       latest.rev += 1;
-      if (audit) { audit.detail = (audit.detail || '') + ' → ' + st.send.length + '名'; addAudit(latest, audit); }
-      if (bot.submitted || bot.volunteered) addAudit(latest, { type: 'hBot', loc: req.loc, actor: 'テスター（自動）', detail: '提出 ' + bot.submitted + '名・応募 ' + bot.volunteered + '名' });
       write(latest);
-      return { ok: true, sent: st.send, blocked: st.blocked, nextAt: st.nextAt, bot: bot, state: latest };
+      return { ok: true, sent: r.sent, blocked: r.blocked, nextAt: r.nextAt, bot: r.bot, state: latest };
     },
+    // まとめて送る（全店舗の再回収・ヘルプの再募集など）。保存は1回
+    sendMany: function (state, reqs, audit) {
+      var latest = read() || state;
+      if (latest.rev !== state.rev) return { ok: false, stale: true, results: [], state: latest };
+      var results = reqs.map(function (q) { return sendInto(latest, q, null); });
+      var n = results.reduce(function (a, r) { return a + r.sent.length; }, 0);
+      if (!n) return { ok: false, results: results, state: latest };
+      if (audit) { audit.detail = (audit.detail || '') + ' → ' + n + '名'; addAudit(latest, audit); }
+      latest.rev += 1;
+      write(latest);
+      return { ok: true, results: results, sent: n, state: latest };
+    },
+    tick: function (state) { return tick(state); },
+    recollectAll: function (state, fromName) { return recollectAll(state, fromName); },
+    recollectTargets: recollectTargets,
+    helpReinfo: function (state, fromName, opts) { return helpReinfo(state, fromName, opts); },
+    acceptVolunteers: function (state, actor) { return acceptVolunteers(state, actor); },
+    collectionOf: collectionOf,
+    inRecollect: inRecollect,
+    COLLECTION: COLLECTION,
+    clockOffset: clockOffset,
+    setClockOffset: function (ms) { if (isTestEnv()) { try { if (ms) window.localStorage.setItem(CLOCK_KEY, String(ms)); else window.localStorage.removeItem(CLOCK_KEY); } catch (e) { /* 使えない環境 */ } } },
     cooldownStatus: cooldownStatus,
     cooldownMs: cooldownMs,
     // テストデータの一括削除・再生成（本番環境では使えない）

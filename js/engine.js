@@ -585,6 +585,21 @@
   }
   // 期限を過ぎたか（期限の時刻ちょうどで締切。「24:00まで」は 23:59 まで提出できる）
   function isPast(iso, nowMs) { return nowMs >= Date.parse(iso); }
+  /*
+   * シフト回収のスケジュール（GM が設定。全店舗共通）
+   * sched: { weeksBefore, collect, deadline, recollect, recollectDeadline }
+   *   各点は { day, min }。day は「回収する週」の月曜を 0 とした日（0=月〜6=日、7=翌週の月…13）
+   *   min はその日の 0:00 からの分（1500 = 翌1:00）
+   * 回収する週 = 期間の開始日を含む週（月曜はじまり）の weeksBefore 週前
+   * 返り値: { collectAt, deadline, recollectAt, recollectDeadline }（ISO・日本時間）
+   */
+  function collectionTimes(p, sched) {
+    var start = p.start;
+    var base = addDays(start, -((weekday(start) + 6) % 7)); // 期間の開始日を含む週の月曜
+    var week0 = addDays(base, -7 * (sched.weeksBefore == null ? 2 : sched.weeksBefore));
+    function at(pt) { return jstAt(addDays(week0, pt.day), pt.min); }
+    return { collectAt: at(sched.collect), deadline: at(sched.deadline), recollectAt: at(sched.recollect), recollectDeadline: at(sched.recollectDeadline) };
+  }
   // 期間の締切: 開始日の leadDays 日前の deadlineMin 分（初期は 1440 = 24:00）
   function periodDeadlineAt(p, leadDays, deadlineMin) {
     return jstAt(addDays(p.start, -leadDays), deadlineMin == null ? DAY : deadlineMin);
@@ -664,6 +679,7 @@
     deadlineParts: deadlineParts,
     isPast: isPast,
     periodDeadlineAt: periodDeadlineAt,
+    collectionTimes: collectionTimes,
     openPeriodAt: openPeriodAt,
     splitByCooldown: splitByCooldown,
     publishVersion: publishVersion,
