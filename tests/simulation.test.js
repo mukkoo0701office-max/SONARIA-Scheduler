@@ -46,7 +46,9 @@ test('3. 提出期限を過ぎると通常の提出はできず、管理者が�
   const p = Store.openPeriod(s, u.homeLocationId);
   const dl = Store.deadlineOf(s, u.homeLocationId, p);
   const parts = E.deadlineParts(dl);
-  assert.ok(['24:00', '18:00'].includes(parts.text)); // 店舗の締切時刻（初期は 24:00、1店舗だけ 18:00）
+  // GM の回収スケジュール: 締切は（土）翌1:00 = 日曜 1:00
+  assert.equal(parts.text, '01:00');
+  assert.equal(E.weekday(parts.date), 0);
   Store.setNow(E.jstMs(dl) - 60000); // 締切の1分前
   assert.equal(Store.canSubmit(s, u, p), true);
   Store.setNow(E.jstMs(dl)); // 締切ちょうど
@@ -348,4 +350,85 @@ test('ヘルプで入れた勤務は、出ているヘルプ要請に結びつ�
   assert.equal(r.helpers.length, 1);
   assert.equal(r.helpers[0].uid, 'c001');
   assert.ok(r.helpers.length >= r.count);
+});
+
+test('回収スケジュール: （木）9:00 回収 → （土）翌1:00 締切 → （月）9:00 再回収 → （月）翌1:00 再回収の締切（期間の開始の2週前の週）', () => {
+  const { Store, E, s } = setup();
+  const p = E.periodOf('week', '2026-12-21'); // 月曜はじまりの週
+  const c = Store.collectionOf(s, p);
+  assert.equal(c.collectAt, '2026-12-10T09:00:00+09:00'); // 木
+  assert.equal(c.deadline, '2026-12-13T01:00:00+09:00'); // 土の翌1:00
+  assert.equal(c.recollectAt, '2026-12-14T09:00:00+09:00'); // 月
+  assert.equal(c.recollectDeadline, '2026-12-15T01:00:00+09:00'); // 月の翌1:00
+  // 月ごとの期間（2027年1月は金曜はじまり）は、開始日を含む週の月曜（12/28）から数える
+  assert.equal(Store.collectionOf(s, E.periodOf('month', '2027-01-01')).collectAt, '2026-12-17T09:00:00+09:00');
+  // GM が変えると、すべての店舗の締切が変わる
+  const st = Store.commit(s, (x) => { x.settings.collection.deadline = { day: 4, min: 1080 }; }).state;
+  assert.equal(Store.deadlineOf(st, 's11', p), '2026-12-11T18:00:00+09:00');
+});
+
+test('回収・再回収: 時刻が来たら回収を1回だけ自動で送り、締切後は GM の1ボタンで全店舗の未提出者に再回収（再回収の締切まで提出できる）', () => {
+  const { Store, E, s, crews } = setup();
+  const p = E.periodOf('week', '2026-12-21');
+  // 回収の時刻（12/10 9:00）の直後
+  Store.setNow(Date.parse('2026-12-10T09:05:00+09:00'));
+  let st = Store.load();
+  let r = Store.tick(st);
+  assert.ok(r.ok && r.sent > 0);
+  assert.equal(Store.tick(r.state).ok, false); // 同じ期間には1回だけ
+  st = r.state;
+  const s3 = crews.filter((u) => u.homeLocationId === 's3');
+  // 自動のテスターは回収で提出する（「希望未提出」「期限超過」パターンの人は出さない）
+  const bots = s3.filter((u) => Store.isBot(u) && u.pattern !== 'unsubmitted' && u.pattern !== 'late');
+  bots.forEach((u) => assert.equal(Store.submissionStatus(st, u, p), 'submitted', u.id));
+  // 締切（12/13 1:00）の後
+  Store.setNow(Date.parse('2026-12-13T10:00:00+09:00'));
+  st = Store.load();
+  const targets = Store.recollectTargets(st).filter((x) => x.period.id === p.id && x.loc === 's3');
+  assert.equal(targets.length, 1);
+  const late = targets[0].uids;
+  assert.ok(late.length > 0);
+  r = Store.recollectAll(st, 'GM');
+  assert.ok(r.ok && r.stores > 0);
+  st = r.state;
+  // 自動のテスターは再回収で提出し、手で操作するテスターは再回収の締切まで提出できる
+  late.forEach((uid) => {
+    const u = st.users.find((x) => x.id === uid);
+    if (Store.isBot(u)) assert.equal(Store.submissionStatus(st, u, p), 'submitted');
+    else assert.equal(Store.canSubmit(st, u, p), true);
+  });
+  Store.setNow(Date.parse('2026-12-15T01:00:00+09:00')); // 再回収の締切
+  const manual = late.map((id) => st.users.find((x) => x.id === id)).find((u) => !Store.isBot(u));
+  if (manual) assert.equal(Store.canSubmit(st, manual, p), false);
+  assert.equal(Store.recollectTargets(st).filter((x) => x.period.id === p.id).length, 0);
+});
+
+test('仮配置の優先順位: 固定シフト → 自店 → 希望しているヘルプ可能な人 → GM のヘルプ再募集（応募者で埋める）で充足率100%に近づける', () => {
+  const { Store, s } = setup();
+  const plan = Store.planAll(s, { scope: 'month', month: '2027-01', clear: true, help: true });
+  let st = Store.commit(s, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'gm'); }).state;
+  const periods = {};
+  Store.activeLocations(st).forEach((l) => { periods[l.id] = { id: 'month:2027-01-01', unit: 'month', start: '2027-01-01', end: '2027-01-31' }; });
+  const r = Store.helpReinfo(st, 'GM', { periods });
+  assert.ok(r.ok && r.requests > 0 && r.volunteered > 0);
+  const a = Store.acceptVolunteers(r.state, 'GM');
+  assert.ok(a.ok && a.placed > 0);
+  st = a.state;
+  const E = require('../js/engine.js');
+  const dates = E.monthDates('2027-01');
+  plan.stores.forEach((x) => {
+    const after = Store.rateOf(st, x.loc, dates, st.assignments);
+    assert.ok(after >= x.rate, x.loc);
+    assert.ok(after >= 0.97, x.loc + ' ' + (after * 100).toFixed(1));
+  });
+  st.assignments.forEach((x) => assert.equal(E.conflictsFor(st.assignments, x).length, 0));
+});
+
+test('深夜帯のワンオペは禁止: 22:00〜翌9:00 にかかるワンオペの例外は必要人数に効かない', () => {
+  const { Store, s } = setup();
+  const before = Store.requirementsFor(s, 's11', '2027-01-06');
+  const st = Store.commit(s, (x) => { x.overrides.push({ id: 'ovn', locationId: 's11', date: '2027-01-06', from: 1380, to: 1680, count: 1, kind: 'oneop' }); }).state;
+  assert.deepEqual(JSON.parse(JSON.stringify(Store.requirementsFor(st, 's11', '2027-01-06'))), JSON.parse(JSON.stringify(before)));
+  assert.ok(Store.nightOneop({ from: 1380, to: 1680, count: 1 }));
+  assert.ok(!Store.nightOneop({ from: 900, to: 1020, count: 1 }));
 });

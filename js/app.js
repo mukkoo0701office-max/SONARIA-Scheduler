@@ -19,6 +19,8 @@
   function prefSet(p) { try { localStorage.setItem(SESSION_KEY, JSON.stringify(p)); } catch (e) { /* 保存できなくても続ける */ } }
 
   var S = St.load();
+  // 回収の時刻が来ていれば送る（試作版は画面を開いたとき・1分ごと。本番はサーバーの定期実行）
+  (function () { var r = St.tick(S); if (r.ok) S = r.state; })();
   var pref = prefGet();
   I.lang = pref.lang || ((navigator.language || 'ja').slice(0, 2) === 'en' ? 'en' : 'ja');
   var ui = { userId: pref.userId || null, banner: '', toast: '', emp: null, adm: null };
@@ -74,8 +76,10 @@
     var p = E.jstParts(iso);
     return fmtDate(p.date, withYear ? { year: 'numeric' } : null) + ' ' + hhmm(p.minutes);
   }
+  // 締切の表示: 24:00 は「当日 24:00」、深夜 0:00〜6:00 は前日の「翌1:00」のように出す（店舗の1日の感覚に合わせる）
   function fmtDL(iso, withYear) {
     var p = E.deadlineParts(iso);
+    if (p.minutes > 0 && p.minutes < 360) return fmtDate(E.addDays(p.date, -1), withYear ? { year: 'numeric' } : null) + ' ' + t('nextDayPrefix') + Math.floor(p.minutes / 60) + ':' + (p.minutes % 60 < 10 ? '0' : '') + (p.minutes % 60);
     return fmtDate(p.date, withYear ? { year: 'numeric' } : null) + ' ' + p.text;
   }
   function stampName(s) { return s.name[I.lang] || s.name.ja; }
@@ -138,10 +142,30 @@
    * 「テスト全体をリセット」= 保存データを最初の状態に戻す（テスター・希望・シフト・通知・設定のすべて）
    * 押し間違いを防ぐため、もう一度押して確定する
    */
+  // 次の回収の予定（回収・締切・再回収・再回収の締切のうち、いまより後でいちばん近いもの）
+  function nextEvent() {
+    var best = null;
+    var nowMs = St.now();
+    St.activeLocations(S).forEach(function (l) {
+      var p = E.shiftPeriod(St.openPeriod(S, l.id), -1);
+      for (var i = 0; i < 4; i++) {
+        var c = St.collectionOf(S, p);
+        [c.collectAt, St.deadlineOf(S, l.id, p), c.recollectAt, c.recollectDeadline].forEach(function (iso) { var ms = Date.parse(iso); if (ms > nowMs && (!best || ms < best)) best = ms; });
+        p = E.shiftPeriod(p, 1);
+      }
+    });
+    return best;
+  }
   function testFooter() {
     if (!St.isTestEnv()) return '';
     var ask = ui.resetAsk;
-    return '<footer class="foot test-foot"><p class="test-foot-title">🧪 ' + esc(t('testCommands')) + '</p>' +
+    var off = St.clockOffset();
+    var nx = nextEvent();
+    var clock = '<div class="clock"><p class="small"><strong>' + esc(t('clockNow', fmtDT(St.nowIso(), true))) + '</strong>' + (off ? ' <span class="tag tag-draft">' + esc(t('clockShifted', Math.round(off / 360000) / 10)) + '</span>' : '') + '</p>' +
+      '<div class="btn-row tight"><button type="button" class="btn btn-sm" data-act="clock" data-v="1">' + esc(t('clockPlusH')) + '</button><button type="button" class="btn btn-sm" data-act="clock" data-v="24">' + esc(t('clockPlusD')) + '</button>' +
+      (nx ? '<button type="button" class="btn btn-sm" data-act="clock" data-v="next">' + esc(t('clockNext', fmtDT(new Date(nx).toISOString()))) + '</button>' : '') +
+      (off ? '<button type="button" class="btn btn-sm btn-ghost" data-act="clock" data-v="reset">' + esc(t('clockReset')) + '</button>' : '') + '</div></div>';
+    return '<footer class="foot test-foot"><p class="test-foot-title">🧪 ' + esc(t('testCommands')) + '</p>' + clock +
       (ask ? '<p class="small"><strong>' + esc(t('resetAllConfirm')) + '</strong></p><div class="btn-row">' +
         '<button type="button" class="btn btn-danger" data-act="resetall">' + esc(t('resetAllDo')) + '</button>' +
         '<button type="button" class="btn btn-ghost" data-act="resetask" data-v="">' + esc(t('cancel')) + '</button></div>' :
@@ -350,10 +374,13 @@
     var deadline = St.deadlineOf(S, loc, p);
     var closed = St.isClosed(S, loc, p);
     var late = closed && St.lateAllowed(S, loc, p, me.id);
+    // 再回収を受けた人は、再回収の締切を出す
+    var la0 = (S.lateAllow || {})[loc + '|' + p.id];
+    var recol = la0 && la0.recollect && la0.recollect.uids.indexOf(me.id) >= 0 && !E.isPast(la0.recollect.until, St.now()) ? la0.recollect : null;
     // 提出期限は常に上に出す（時刻まで。24:00 は「その日の 24:00 まで」）
     var html = '<div class="deadline-bar' + (closed ? ' is-closed' : '') + '" role="status"><span class="dl-icon" aria-hidden="true">⏰</span><span class="dl-main"><strong>' +
       esc(closed ? t('deadlineEnded') : t('deadlineUntil', fmtDL(deadline))) + '</strong>' +
-      (closed ? '<span class="small">' + esc(late ? t('lateAllowedNote') : t('deadlineWas', fmtDL(deadline))) + '</span>' : '') +
+      (closed ? '<span class="small">' + esc(late ? (recol ? t('recollectUntil', fmtDL(recol.until)) : t('lateAllowedNote')) : t('deadlineWas', fmtDL(deadline))) + '</span>' : '') +
       '<span class="small">' + esc(t('publishPlanAt', fmtDT(St.publishPlanOf(S, loc, p)))) + '</span></span></div>';
     // 締切を過ぎて未提出の期間（まだ始まっていない分）があれば知らせる
     var open = St.openPeriod(S, loc);
@@ -862,6 +889,7 @@
     else if (ui.adm.tab === 'notify') html += notifySettings();
     else if (ui.adm.tab === 'testdata') html += testDataView();
     else if (ui.adm.tab === 'metrics') html += metricsView(locs);
+    else if (ui.adm.tab === 'collect') html += collectSettings();
     else if (ui.adm.tab === 'subs') html += submissions(me);
     else html += history();
     return html + '</div>';
@@ -884,7 +912,7 @@
     if (me.role === 'corp') people.push({ id: 'roles', icon: 'roles', label: t('tabRoles') });
     groups.push({ label: t('grpPeople'), items: people });
     if (me.role === 'corp') {
-      var set = [{ id: 'stamps', icon: 'stamps', label: t('tabStamps') }, { id: 'notify', icon: 'notify', label: t('tabNotify') }];
+      var set = [{ id: 'collect', icon: 'send', label: t('tabCollect') }, { id: 'stamps', icon: 'stamps', label: t('tabStamps') }, { id: 'notify', icon: 'notify', label: t('tabNotify') }];
       if (St.isTestEnv()) set.push({ id: 'testdata', icon: 'testdata', label: t('tabTestData') });
       groups.push({ label: t('grpSettings'), items: set });
     }
@@ -1389,13 +1417,13 @@
 
     // 0. 募集の設定（反映を押すまで変わらない）
     var dr = ui.adm.unitDraft && ui.adm.unitDraft.loc === loc ? ui.adm.unitDraft : (ui.adm.unitDraft = { loc: loc, unit: l.wishUnit, lead: l.leadDays });
-    var dirty = dr.unit !== l.wishUnit || dr.lead !== l.leadDays;
+    var dirty = dr.unit !== l.wishUnit;
+    var ct = St.collectionOf(S, p);
     html += '<section class="card"><h2 class="h2"><span class="step">0</span>' + esc(t('mkSetting')) + '</h2>' +
-      '<p class="muted small">' + esc(t('mkSettingNow', unitLabel(l.wishUnit), l.leadDays)) + '</p>' +
+      '<p class="muted small">' + esc(t('unitIs', unitLabel(l.wishUnit))) + '</p>' +
       '<div class="seg seg-sm">' + ['week', '2week', 'month'].map(function (u) { return chip(dr.unit === u, 'unit', u, esc(unitLabel(u))); }).join('') + '</div>' +
-      '<div class="range-row"><span class="lbl-inline">' + esc(t('mkLead')) + '</span>' +
-      sel('', 'data-act="lead" aria-label="' + esc(t('mkLead')) + '"', [1, 2, 3, 5, 7, 10, 14, 20].map(function (n) { return '<option value="' + n + '"' + (n === dr.lead ? ' selected' : '') + '>' + esc(t('daysBefore', n)) + '</option>'; }).join('')) + '</div>' +
-      (dirty ? '<p class="warn small">' + esc(t('mkSettingPreview', unitLabel(dr.unit), periodLabel(E.openPeriod(dr.unit, dr.lead, S.today)), fmtDate(E.periodDeadline(E.openPeriod(dr.unit, dr.lead, S.today), dr.lead)))) + '</p>' : '') +
+      // 回収・締切は GM の「回収スケジュール」で全店舗共通に決まる
+      '<ul class="list coll-list">' + collRows(ct, St.deadlineOf(S, loc, p)) + '</ul><p class="muted small">' + esc(t('collByGM')) + '</p>' +
       '<p class="muted small">' + esc(t('mkSettingHelp')) + '</p>' +
       '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="unitapply"' + permDis('periodUnit') + '' + (dirty ? '' : ' disabled') + '>' + esc(t('apply')) + '</button>' +
       (dirty ? '<button type="button" class="btn btn-ghost" data-act="unitrevert">' + esc(t('tplRevert')) + '</button>' : '') + '</div></section>';
@@ -1489,6 +1517,7 @@
       return '<li>' + (fixedDate && o.date === fixedDate ? '' : '<span class="li-date">' + esc(fmtDate(o.date)) + '</span>') +
         '<span class="tnum">' + esc(rangeText(o.from, o.to)) + '</span>' +
         '<span class="tag ' + (o.count === 1 ? 'tag-oneop' : '') + '">' + esc(o.count === 1 ? t('oneop') : o.count === 0 ? t('ovClosed') : t('ovCount', o.count)) + '</span>' +
+        (St.nightOneop(o) ? '<span class="tag tag-ng">' + esc(t('oneopNightVoid')) + '</span>' : '') +
         '<button type="button" class="btn btn-sm btn-ghost" data-act="ovdel" data-id="' + o.id + '">' + esc(t('removeRange')) + '</button></li>';
     }).join('') + '</ul>';
     html += '<div class="sub-panel"><p class="lbl">' + esc(t('ovAdd')) + '</p>' +
@@ -1500,8 +1529,8 @@
       (dr.to <= dr.from ? '<p class="err">' + esc(t('errRange')) + '</p>' : '') +
       (dr.kind === 'oneop' ? '<p class="muted small">⚠ ' + esc(t('oneopNote')) + '</p>' : '') +
       // 深夜・早朝（22:00〜翌9:00）は2人体制が基本。ワンオペを入れようとしたら強く知らせる
-      (dr.kind === 'oneop' && (dr.from < 540 || dr.to > 1320) ? '<p class="err">' + esc(t('oneopNightWarn')) + '</p>' : '') +
-      '<div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-act="ovadd"' + permDis('overrides') + '' + (dr.to <= dr.from ? ' disabled' : '') + '>' + esc(t('apply')) + '</button></div></div>';
+      (dr.kind === 'oneop' && (dr.from < 540 || dr.to > 1320) ? '<p class="err">' + esc(t('oneopNightBan')) + '</p>' : '') +
+      '<div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-act="ovadd"' + permDis('overrides') + '' + (dr.to <= dr.from || St.nightOneop({ from: dr.from, to: dr.to, count: dr.kind === 'oneop' ? 1 : dr.count }) ? ' disabled' : '') + '>' + esc(t('apply')) + '</button></div></div>';
     return html + '</section>';
   }
 
@@ -2013,6 +2042,8 @@
     var o = ui.adm.allOpts = ui.adm.allOpts || { scope: 'open', clear: true, help: true };
     var nextMonth = St.shiftMonth(S.currentMonth, 1);
     var html = '<section class="card cmd-card" id="allstores"><h2 class="h2">' + icon('shift') + ' ' + esc(t('allTitle')) + '</h2><p class="muted small">' + esc(t('allHelp')) + '</p>' +
+      // 仮配置の優先順位（この順に進めれば充足率 100% を目指せる）
+      '<ol class="steps-list"><li>' + esc(t('allStep1')) + '</li><li>' + esc(t('allStep2')) + '</li><li>' + esc(t('allStep3')) + '</li><li>' + esc(t('allStep4')) + '</li></ol>' +
       '<div class="seg seg-2">' + chip(o.scope === 'open', 'allscope', 'open', esc(t('allScopeOpen'))) + chip(o.scope === 'month', 'allscope', 'month', esc(t('allScopeMonth', ymLabel(nextMonth)))) + '</div>' +
       '<label class="check"><input type="checkbox" data-act="allclear"' + (o.clear ? ' checked' : '') + '> ' + esc(t('allClear')) + '</label>' +
       '<label class="check"><input type="checkbox" data-act="allhelp"' + (o.help ? ' checked' : '') + '> ' + esc(t('allHelpStage')) + '</label>' +
@@ -2026,18 +2057,95 @@
           '<span class="small tnum">' + esc(t('allRowCounts', x.added + x.fixed, x.help || 0)) + '</span><span class="tag ' + (pct >= 90 ? 'tag-fixed' : 'tag-ng') + '">' + esc(x.help ? t('allRowRate', own, pct) : t('fillRate', pct)) + '</span>' +
           '<button type="button" class="btn btn-sm" data-act="allopen" data-v="' + x.loc + '">' + esc(t('taskOpen')) + '</button></li>';
       }).join('') + '</ul><p class="muted small">' + esc(t('allNote')) + '</p>';
+      // 4段目: 残りの不足を GM がヘルプ再募集 → 応募者で埋める。いまの充足率（目標 100%）
+      var now = r.stores.map(function (x) { return { loc: x.loc, rate: St.rateOf(S, x.loc, E.periodDates(x.period), S.assignments) }; });
+      var minRate = Math.min.apply(null, now.map(function (x) { return x.rate; }));
+      var pend = (S.helpRequests || []).filter(function (q) { return q.status === 'open' && (q.volunteers || []).some(function (v) { return v.status === 'pending'; }) && (q.helpers || []).length < q.count; }).length;
+      html += '<div class="sub-panel"><p class="lbl">' + esc(t('allStep4Title')) + '</p>' +
+        '<p class="small">' + esc(t('allNowRates', Math.round(minRate * 1000) / 10)) + '</p><p class="small tnum">' + now.map(function (x) { return esc(locName(x.loc) + ' ' + Math.round(x.rate * 1000) / 10 + '%'); }).join('　') + '</p>' +
+        '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="reinfo"' + (minRate >= 1 ? ' disabled' : '') + '>' + esc(t('reinfoBtn')) + '</button>' +
+        '<button type="button" class="btn" data-act="acceptvol"' + (pend ? '' : ' disabled') + '>' + esc(t('acceptVolBtn', pend)) + '</button></div>' +
+        (r.reinfo ? '<p class="muted small">' + esc(t('reinfoDone', r.reinfo.requests, r.reinfo.sent, r.reinfo.volunteered)) + '</p>' : '') + '</div>';
     }
     return html + '</section>';
   }
   function tasksView(me) {
     var tasks = tasksFor(me);
-    var html = allStoresCard(me) + '<section class="card"><h1 class="h1">' + esc(t('tabTasks')) + '</h1><p class="muted small">' + esc(me.role === 'corp' ? t('tasksHelpGM') : t('tasksHelpStore')) + '</p>';
+    var html = recollectCard(me) + allStoresCard(me) + '<section class="card"><h1 class="h1">' + esc(t('tabTasks')) + '</h1><p class="muted small">' + esc(me.role === 'corp' ? t('tasksHelpGM') : t('tasksHelpStore')) + '</p>';
     if (!tasks.length) return html + '<p class="ok-line">' + esc(t('tasksNone')) + '</p></section>';
     html += '<ul class="list tasks">' + tasks.map(function (k) {
       return '<li class="task task-' + k.level + '"><span class="task-dot" aria-hidden="true"></span><span class="task-text">' + esc(k.text) + '</span>' +
         '<button type="button" class="btn btn-sm" data-act="' + k.act + '" data-v="' + esc(k.v) + '">' + esc(t('taskOpen')) + '</button></li>';
     }).join('') + '</ul>';
     return html + '</section>';
+  }
+
+  // ---------- シフト回収（GM が全店舗共通で設定） ----------
+  function collRows(ct, deadline) {
+    return [['collCollect', ct.collectAt], ['collDeadline', deadline || ct.deadline], ['collRecollect', ct.recollectAt], ['collRecollectDl', ct.recollectDeadline]].map(function (x) {
+      var past = E.isPast(x[1], St.now());
+      return '<li class="coll-row' + (past ? ' past' : '') + '"><span class="li-name">' + esc(t(x[0])) + '</span><span class="tnum">' + esc(fmtDL(x[1], true)) + '</span>' + (past ? '<span class="tag">' + esc(t('collPast')) + '</span>' : '') + '</li>';
+    }).join('');
+  }
+  // 日の選び方: 回収する週の月〜日（0〜6）と翌週の月〜日（7〜13）
+  function dayOptions(cur) {
+    var names = [1, 2, 3, 4, 5, 6, 0].map(wdName);
+    var out = '';
+    for (var d = 0; d < 14; d++) out += '<option value="' + d + '"' + (d === cur ? ' selected' : '') + '>' + esc((d >= 7 ? t('collNextWeek') : t('collThisWeek')) + '（' + names[d % 7] + '）') + '</option>';
+    return out;
+  }
+  function minuteOptions(cur) {
+    var out = '';
+    for (var m = 0; m <= 1800; m += 30) out += '<option value="' + m + '"' + (m === cur ? ' selected' : '') + '>' + esc((m >= 1440 ? t('collNext') : '') + (Math.floor(m / 60) % 24) + ':' + (m % 60 < 10 ? '0' : '') + (m % 60)) + '</option>';
+    return out;
+  }
+  function collectSettings() {
+    var cur = S.settings.collection;
+    var dr = ui.adm.collDraft = ui.adm.collDraft || St.clone(cur);
+    var dirty = JSON.stringify(dr) !== JSON.stringify(cur);
+    var keys = [['collect', 'collCollect'], ['deadline', 'collDeadline'], ['recollect', 'collRecollect'], ['recollectDeadline', 'collRecollectDl']];
+    var order = keys.map(function (k) { return dr[k[0]].day * 1440 + dr[k[0]].min; });
+    var bad = order.some(function (v, i) { return i > 0 && v <= order[i - 1]; });
+    var html = '<section class="card"><h1 class="h1">' + icon('send') + ' ' + esc(t('tabCollect')) + '</h1><p class="muted small">' + esc(t('collHelp')) + '</p>' +
+      '<label class="lbl-inline">' + esc(t('collWeeksBefore')) + sel('', 'data-act="collweeks"', [1, 2, 3, 4].map(function (n) { return '<option value="' + n + '"' + (n === dr.weeksBefore ? ' selected' : '') + '>' + esc(t('collWeeksN', n)) + '</option>'; }).join('')) + '</label>' +
+      '<ul class="list set-list">' + keys.map(function (k) {
+        return '<li class="set-row"><span class="set-main"><strong>' + esc(t(k[1])) + '</strong><span class="muted small">' + esc(t(k[1] + 'Note')) + '</span></span>' +
+          '<span class="range-row">' + sel('', 'data-act="collday" data-k="' + k[0] + '" aria-label="' + esc(t(k[1])) + '"', dayOptions(dr[k[0]].day)) + sel('', 'data-act="collmin" data-k="' + k[0] + '" aria-label="' + esc(t(k[1])) + '"', minuteOptions(dr[k[0]].min)) + '</span></li>';
+      }).join('') + '</ul>' +
+      (bad ? '<p class="err">' + esc(t('collOrderErr')) + '</p>' : '');
+    // 例: 来月と、来週の分
+    var exMonth = E.periodOf('month', St.shiftMonth(S.currentMonth, 1) + '-01');
+    var exWeek = E.shiftPeriod(E.periodOf('week', S.today), 2);
+    html += '<p class="lbl">' + esc(t('collExample')) + '</p>' + [exWeek, exMonth].map(function (p) {
+      return '<p class="small"><strong>' + esc(periodLabel(p)) + '</strong></p><ul class="list coll-list">' + collRows(E.collectionTimes(p, dr)) + '</ul>';
+    }).join('') +
+      '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="collapply"' + (dirty && !bad ? '' : ' disabled') + '>' + esc(t('apply')) + '</button>' +
+      (dirty ? '<button type="button" class="btn btn-ghost" data-act="collrevert">' + esc(t('tplRevert')) + '</button>' : '') +
+      '<button type="button" class="btn btn-ghost" data-act="colldefault">' + esc(t('collDefault')) + '</button></div>' +
+      '<p class="muted small">' + esc(t('collApplyNote')) + '</p></section>';
+    return html;
+  }
+  // GM のタスクの一番上: 再回収（全店舗まとめて1ボタン）
+  function recollectCard(me) {
+    if (me.role !== 'corp') return '';
+    var targets = St.recollectTargets(S);
+    var people = targets.reduce(function (a, x) { return a + x.uids.length; }, 0);
+    var html = '<section class="card cmd-card" id="recollect"><h2 class="h2">' + icon('send') + ' ' + esc(t('recollectTitle')) + '</h2>';
+    if (!targets.length) {
+      // 次に再回収できるようになる時刻（いちばん近い締切）
+      var next = null;
+      St.activeLocations(S).forEach(function (l) { var dl = St.deadlineOf(S, l.id, St.openPeriod(S, l.id)); if (!next || dl < next) next = dl; });
+      return html + '<p class="muted small">' + esc(t('recollectNone', next ? fmtDL(next, true) : '—')) + '</p><button type="button" class="btn btn-block" disabled>' + esc(t('recollectBtn', 0, 0)) + '</button></section>';
+    }
+    var by = targets.map(function (x) { return x.by; }).sort()[0];
+    var until = targets.map(function (x) { return x.until; }).sort()[0];
+    html += '<p class="small">' + esc(t('recollectInfo', fmtDL(by, true), fmtDL(until, true))) + '</p>' +
+      (E.isPast(by, St.now()) ? '<p class="warn small">' + esc(t('recollectLate', fmtDL(by, true))) + '</p>' : '') +
+      '<ul class="list">' + targets.map(function (x) {
+        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodLabel(x.period)) + '</span></span><span class="tag tag-ng">' + esc(t('peopleCount', x.uids.length)) + '</span></li>';
+      }).join('') + '</ul>' +
+      '<button type="button" class="btn btn-primary btn-block" data-act="recollectall">' + esc(t('recollectBtn', targets.length, people)) + '</button></section>';
+    return html;
   }
 
   // ---------- 効果測定（試験運用で見る数字） ----------
@@ -2323,7 +2431,7 @@
     NEED.dlsave = NEED.dlext = NEED.dlreset = NEED.lateall = NEED.lateone = 'periodUnit';
     if (NEED[act] && !canDo(NEED[act])) { ui.toast = t('noPerm'); render(); return; }
     // GM だけの操作（テストデータは、アカウントが1つも無いときだけ誰でも作り直せる）
-    var gmOnly = { tddel: 1, cdstep: 1, tdregen: S.users.length ? 1 : 0 };
+    var gmOnly = { tddel: 1, cdstep: 1, tdregen: S.users.length ? 1 : 0, recollectall: 1, reinfo: 1, acceptvol: 1, collapply: 1 };
     if (gmOnly[act] && !(me && me.role === 'corp')) { ui.toast = t('noPerm'); render(); return; }
 
     switch (act) {
@@ -2640,6 +2748,49 @@
       }
       case 'tdask': A.tdConfirm = v || null; break;
       case 'allscope': A.allOpts.scope = v; break;
+      case 'recollectall': {
+        var rc = St.recollectAll(S, me.name);
+        S = rc.state;
+        ui.toast = rc.ok ? t('recollectSent', rc.stores, rc.sent) + (rc.bot ? ' ' + t('botSubmitted', rc.bot) : '') : rc.stale ? t('staleBanner') : t('recollectNoneShort');
+        break;
+      }
+      case 'reinfo': {
+        var periods = {};
+        (A.allResult ? A.allResult.stores : []).forEach(function (x) { periods[x.loc] = x.period; });
+        var ri = St.helpReinfo(S, me.name, { periods: periods });
+        S = ri.state;
+        if (ri.ok && A.allResult) A.allResult.reinfo = ri;
+        ui.toast = ri.ok ? t('reinfoDone', ri.requests, ri.sent, ri.volunteered || 0) : ri.stale ? t('staleBanner') : t('reinfoNone');
+        break;
+      }
+      case 'acceptvol': {
+        var av = St.acceptVolunteers(S, me.name);
+        S = av.state;
+        ui.toast = av.ok ? t('acceptVolDone', av.placed) : av.stale ? t('staleBanner') : t('acceptVolNone');
+        break;
+      }
+      case 'collapply': {
+        var cd = A.collDraft;
+        commit(function (st) { st.settings.collection = St.clone(cd); }, { type: 'hCollect', loc: '*', detail: t('tabCollect') + ' ' + t('applied') });
+        A.collDraft = null;
+        ui.toast = t('applied');
+        break;
+      }
+      case 'collrevert': A.collDraft = null; break;
+      case 'colldefault': A.collDraft = St.clone(St.COLLECTION); break;
+      case 'clock': {
+        // テスト用: 時刻を進める（この端末だけ。実際の時刻には影響しない）
+        var off = St.clockOffset();
+        if (v === 'reset') off = 0;
+        else if (v === 'next') { var nx = nextEvent(); if (nx) off += nx - St.now() + 60000; }
+        else off += Number(v) * 3600000;
+        St.setClockOffset(off);
+        S = St.load();
+        var tk = St.tick(S);
+        if (tk.ok) S = tk.state;
+        ui.toast = t('clockSet', fmtDT(St.nowIso(), true)) + (tk.ok ? ' ' + t('clockCollected', tk.sent) : '');
+        break;
+      }
       case 'goallstores': A.tab = 'tasks'; scrollTo = 'allstores'; break;
       case 'allclear': A.allOpts.clear = el.checked; break;
       case 'allhelp': A.allOpts.help = el.checked; break;
@@ -2797,9 +2948,8 @@
       case 'ovkind': A.ovDraft.kind = v; A.ovDraft.count = v === 'oneop' ? 1 : v === 'closed' ? 0 : Math.max(2, A.ovDraft.count); break;
       case 'ovadd': {
         var od = A.ovDraft;
-        // 深夜・早朝のワンオペは、もう一度押したときだけ入れる（2人体制が基本）
-        if (od.kind === 'oneop' && (od.from < 540 || od.to > 1320) && !A.ovNightOk) { A.ovNightOk = true; ui.toast = t('oneopNightConfirm'); break; }
-        A.ovNightOk = false;
+        // 深夜帯（22:00〜翌9:00）のワンオペは禁止
+        if (St.nightOneop({ from: od.from, to: od.to, count: od.kind === 'oneop' ? 1 : od.count })) { ui.toast = t('oneopNightBan'); break; }
         var item = { id: 'ov' + S.nextId, locationId: od.loc, date: od.date, from: od.from, to: od.to, count: od.kind === 'oneop' ? 1 : od.kind === 'closed' ? 0 : od.count, kind: od.kind };
         commit(function (s) { s.nextId++; s.overrides.push(item); },
           { type: 'hOverride', detail: locName(od.loc) + ' ' + fmtDate(od.date) + ' ' + rangeText(od.from, od.to) + ' ' + (item.count === 1 ? t('oneop') : t('ovCount', item.count)) });
@@ -3113,6 +3263,9 @@
         break;
       }
       case 'hloc': A.helpDraft.loc = el.value; break;
+      case 'collweeks': ui.adm.collDraft.weeksBefore = Number(el.value); break;
+      case 'collday': ui.adm.collDraft[el.getAttribute('data-k')].day = Number(el.value); break;
+      case 'collmin': ui.adm.collDraft[el.getAttribute('data-k')].min = Number(el.value); break;
       case 'dtdate': if (el.value && ui.dt[el.getAttribute('data-k')]) { ui.dt[el.getAttribute('data-k')].date = el.value; setDt(el.getAttribute('data-k'), 'h', ui.dt[el.getAttribute('data-k')].h); } return;
       case 'fxf': A.fixedEdit.from = n; break;
       case 'fxt': A.fixedEdit.to = n; break;
@@ -3164,4 +3317,12 @@
     else if (act === 'rmname' && ui.adm.roleDraft) ui.adm.roleDraft.managers[i].name = el.value;
   });
   render();
+  // 1分ごとに、時刻が来た回収を送る（入力中の画面は描き直さない）
+  setInterval(function () {
+    var r = St.tick(S);
+    if (!r.ok) return;
+    S = r.state;
+    var a = document.activeElement;
+    if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) render();
+  }, 60000);
 })();
