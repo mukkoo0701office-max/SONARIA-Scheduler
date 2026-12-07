@@ -311,3 +311,21 @@ test('自動応答: ヘルプ募集には、本人の設定で受けられる人
   assert.equal(vols.length, r.bot.volunteered);
   vols.forEach((v) => assert.equal(Store.helpBlocked(r.state, v.uid, req.date), null));
 });
+
+test('GM のコマンド: 全店舗の仮シフトをまとめて組む（下書きだけ・重複なし・勤務不可の日に入れない・90%以上）', () => {
+  const { Store, E, s } = setup();
+  const plan = Store.planAll(s, { scope: 'month', month: '2027-01', clear: true });
+  assert.equal(plan.stores.length, 10);
+  assert.ok(plan.add.length > 0);
+  assert.ok(plan.add.every((a) => a.status === 'draft'));
+  const all = s.assignments.concat(plan.add);
+  plan.add.forEach((a) => assert.equal(E.conflictsFor(all, a).length, 0));
+  const ng = Store.ngFnFor(s);
+  plan.add.forEach((a) => assert.notEqual(E.availabilityFor(s.availability, a.userId, a.date, a.from, a.to, ng), 'unavailable'));
+  plan.stores.forEach((x) => assert.ok(x.rate >= 0.9, x.loc + ' ' + x.rate));
+  // state は変えない
+  assert.equal(Store.load().assignments.length, s.assignments.length);
+  // 受付中の期間（店舗ごと）でも組める。週ごとの店舗は1週間だけ
+  const open = Store.planAll(s, { scope: 'open' });
+  assert.equal(open.stores.find((x) => x.loc === 's3').period.unit, 'week');
+});

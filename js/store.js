@@ -362,6 +362,51 @@
     return isClosed(state, user.homeLocationId, p) ? 'late' : 'unsubmitted';
   }
 
+  // ---------- 全店舗の仮シフト（GM のコマンド） ----------
+  /*
+   * 全店舗の仮シフト（下書き）をまとめて組む。公開はしない
+   *   opts.scope: 'open'  … 店舗ごとの受付中の期間（週・2週・月は店舗の設定どおり）
+   *               'month' … opts.month（例: '2027-01'）を全店舗そろえて
+   *   opts.clear: true なら、対象期間の下書きを消してから組む（公開済みは消さない）
+   * 順番: 日付ごとに全店舗を回し、各店舗で 固定シフト → 仮配置案（応援の人を1つの店舗が先に使い切らないように）
+   * 返り値: { add: [勤務], removed: 件数, stores: [{ loc, period, fixed, added, rate }] }（state は変えない）
+   */
+  function planAll(state, opts) {
+    opts = opts || {};
+    var locs = activeLocations(state);
+    var ng = ngFnFor(state);
+    var targets = locs.map(function (l) {
+      var p = opts.scope === 'month' ? { id: 'month:' + opts.month + '-01', unit: 'month', start: opts.month + '-01', end: E.monthDates(opts.month).slice(-1)[0] } : openPeriod(state, l.id);
+      return { loc: l.id, period: p, dates: E.periodDates(p), fixed: 0, added: 0, rate: 0 };
+    });
+    var inTarget = function (a) { return targets.some(function (x) { return a.locationId === x.loc && a.date >= x.period.start && a.date <= x.period.end; }); };
+    var work = state.assignments.filter(function (a) { return !(opts.clear && a.status === 'draft' && inTarget(a)); });
+    var removed = state.assignments.length - work.length;
+    var added = [];
+    var all = [];
+    targets.forEach(function (x) { x.dates.forEach(function (d) { if (all.indexOf(d) < 0) all.push(d); }); });
+    all.sort();
+    all.forEach(function (d) {
+      targets.forEach(function (x) {
+        if (x.dates.indexOf(d) < 0) return;
+        E.expandFixed(state.fixedPatterns.filter(function (fp) { return fp.locationId === x.loc; }), [d], state.availability, work, ng).add.forEach(function (a) {
+          a.status = 'draft'; work.push(a); added.push(a); x.fixed++;
+        });
+        var ctx = { users: usersForLocation(state, x.loc), availability: state.availability, assignments: work, ngFn: ng };
+        E.autoFill(ctx, x.loc, d, requirementsFor(state, x.loc, d), { capFor: capFor(state) }).forEach(function (a) { work.push(a); added.push(a); x.added++; });
+      });
+    });
+    targets.forEach(function (x) {
+      var need = 0;
+      var have = 0;
+      var mine = work.filter(function (a) { return a.locationId === x.loc; });
+      x.dates.forEach(function (d) { var f = E.fill(requirementsFor(state, x.loc, d), mine, d); need += f.need; have += f.have; });
+      x.rate = need ? have / need : 1;
+      delete x.dates;
+    });
+    return { add: added, removed: removed, stores: targets };
+  }
+
   // ---------- 通知（クールタイムを保存側で判定） ----------
   function cooldownMs(state, type) {
     var cd = (state.settings.cooldowns || COOLDOWNS)[type];
@@ -687,6 +732,7 @@
     PERSONAL_SLOTS: PERSONAL_SLOTS,
     PATTERNS: PATTERNS,
     CREW_COUNTS: CREW_COUNTS,
+    planAll: planAll,
     isBot: isBot,
     load: function () {
       var s = read();
