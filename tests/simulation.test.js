@@ -229,4 +229,85 @@ test('充足率: どの店舗も、シフト作成の仮配置案でテスター
     // 同じ人の重複配置は1件もない
     work.forEach((a) => assert.equal(E.conflictsFor(work, a).length, 0));
   });
+  // 全店を続けて作っても（応援の人を先の店舗が使っても）90〜95%
+  const joint = s.assignments.slice();
+  Store.activeLocations(s).forEach((loc) => dates.forEach((d) => {
+    const ctx = { users: Store.usersForLocation(s, loc.id), availability: s.availability, assignments: joint, ngFn: ng };
+    E.autoFill(ctx, loc.id, d, Store.requirementsFor(s, loc.id, d), { capFor: Store.capFor(s) }).forEach((a) => joint.push(a));
+  }));
+  Store.activeLocations(s).forEach((loc) => {
+    let need = 0;
+    let have = 0;
+    dates.forEach((d) => { const f = E.fill(Store.requirementsFor(s, loc.id, d), joint.filter((a) => a.locationId === loc.id), d); need += f.need; have += f.have; });
+    assert.ok(have / need >= 0.9 && have / need <= 0.95, '全店続けて ' + loc.name.ja + ' ' + (have / need * 100).toFixed(1) + '%');
+  });
+});
+
+test('テスターは各店舗に同じ人数・同じパターン構成。手で操作するのは5名で、ほかは自動で応答する', () => {
+  const { Store, s, crews } = setup();
+  const by = {};
+  crews.forEach((u) => { (by[u.homeLocationId] = by[u.homeLocationId] || []).push(u.pattern); });
+  const lists = Object.values(by).map((l) => l.slice().sort().join(','));
+  assert.equal(new Set(lists).size, 1); // どの店舗も同じ構成
+  assert.equal(Object.keys(by).length, 10);
+  const manual = crews.filter((u) => u.manualNo);
+  assert.deepEqual(plain(manual.map((u) => u.manualNo).sort()), [1, 2, 3, 4, 5]);
+  assert.equal(new Set(manual.map((u) => u.homeLocationId)).size, 5);
+  assert.ok(manual.every((u) => !Store.isBot(u)));
+  assert.equal(crews.filter((u) => Store.isBot(u)).length, crews.length - 5);
+});
+
+test('自動応答: 催促を送ると、自動のテスターはすぐに提出し既読にする。手で操作するテスターは何もしない', () => {
+  const { Store, s, crews } = setup();
+  const loc = 's11';
+  const p = Store.openPeriod(s, loc);
+  const missing = crews.filter((u) => u.homeLocationId === loc && Store.submissionStatus(s, u, p) !== 'submitted');
+  const manual = missing.find((u) => u.manualNo);
+  assert.ok(manual, 'テスター1（未提出）がいる');
+  assert.ok(missing.some((u) => Store.isBot(u)));
+  const r = Store.send(s, { type: 'remind', loc, caseKey: p.id, to: missing.map((u) => u.id), text: 'テスト', fromName: 'GM' });
+  assert.ok(r.ok);
+  assert.equal(r.bot.submitted, missing.length - 1);
+  missing.forEach((u) => {
+    const st = Store.submissionStatus(r.state, u, p);
+    if (u.manualNo) assert.notEqual(st, 'submitted');
+    else {
+      assert.equal(st, 'submitted');
+      // 勤務不可曜日の日には希望を入れていない
+      Object.keys(r.state.availability).filter((k) => k.startsWith(u.id + '|')).forEach((k) => assert.ok(!Store.ngFnFor(r.state)(u.id, k.split('|')[1]), k));
+    }
+  });
+  const msg = r.state.messages[0];
+  assert.ok(!msg.readBy[manual.id]);
+  assert.equal(Object.keys(msg.readBy).length, missing.length - 1);
+});
+
+test('自動応答: 期限後の催促は、許可が無ければ既読だけ。許可すると提出する', () => {
+  const { Store, E, s: s0, crews } = setup();
+  // 京急蒲田駅前店（週ごと・締切7日前）の、締切後・開始前の期間に未提出の自動テスターを作る
+  const u = crews.find((x) => Store.isBot(x) && x.homeLocationId === 's3');
+  const p = E.shiftPeriod(Store.openPeriod(s0, 's3'), -1);
+  assert.ok(p.start > s0.today && Store.isClosed(s0, 's3', p));
+  const s = Store.commit(s0, (x) => { delete x.submissions[u.id + '|' + p.id]; }).state;
+  assert.equal(Store.submissionStatus(s, u, p), 'late');
+  let r = Store.send(s, { type: 'remind', loc: 's3', caseKey: p.id, to: [u.id], text: 'x', fromName: 'GM' });
+  assert.equal(r.bot.submitted, 0);
+  assert.equal(r.bot.read, 1);
+  const r2 = Store.commit(r.state, (x) => { x.lateAllow['s3|' + p.id] = { all: true, uids: [] }; });
+  Store.setNow(NOW + 25 * HOUR);
+  r = Store.send(r2.state, { type: 'remind', loc: 's3', caseKey: p.id, to: [u.id], text: 'x', fromName: 'GM' });
+  assert.equal(r.bot.submitted, 1);
+  assert.equal(Store.submissionStatus(r.state, u, p), 'submitted');
+  assert.equal(r.state.submissions[u.id + '|' + p.id].late, true);
+});
+
+test('自動応答: ヘルプ募集には、本人の設定で受けられる人のうち一部が応募する', () => {
+  const { Store, s, crews } = setup();
+  const req = s.helpRequests[0];
+  const to = crews.filter((u) => Store.isBot(u) && u.homeLocationId !== req.fromLoc).map((u) => u.id);
+  const r = Store.send(s, { type: 'help', loc: req.fromLoc, caseKey: req.id, to, text: 'ヘルプ', fromName: 'GM', meta: { helpId: req.id } });
+  assert.ok(r.bot.volunteered > 0 && r.bot.volunteered < to.length);
+  const vols = r.state.helpRequests[0].volunteers;
+  assert.equal(vols.length, r.bot.volunteered);
+  vols.forEach((v) => assert.equal(Store.helpBlocked(r.state, v.uid, req.date), null));
 });

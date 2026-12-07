@@ -7,7 +7,7 @@
  *   - 通知のクールタイムは、保存済みの送信履歴（notifyLog）で判定する → 画面を開き直しても、別の画面からでも有効
  *   TODO: 本番は Edge Function で同じ検証を行い、(種類・店舗・案件・対象者・時間枠) の一意制約で二重送信を防ぐ
  *
- * テストデータ: 蒲田ブロック10店舗のクルー（架空。店舗ごとの人数は CREW_COUNTS、計213名）＋ GM テスター1名 ＋ AM テスター1名
+ * テストデータ: 蒲田ブロック10店舗のクルー（架空。各店舗21名・同じパターン構成、計210名。手で操作するのは5名で、ほかは自動で応答）＋ GM テスター1名 ＋ AM テスター1名
  *   すべて isTester: true。本番環境（window.SONARIA_ENV === 'production'）では作らない
  */
 (function () {
@@ -179,8 +179,19 @@
    *   （2027年1月・店舗ごとに単独で作った場合。全店を続けて作ると、応援の人を先の店舗が使うぶん後の店舗は少し下がる）
    * 確かめ方: tests/simulation.test.js「充足率」。雛形・パターン・希望の作り方を変えたら測り直す
    */
-  var CREW_COUNTS = { s11: 20, s12: 21, s3: 21, s1: 22, s2: 23, s9: 19, s5: 15, s13: 23, s6: 25, s14: 24 };
-  var CREW_DEFAULT = 5;
+  var CREW_COUNTS = { s11: 21, s12: 21, s3: 21, s1: 21, s2: 21, s9: 21, s5: 21, s13: 21, s6: 21, s14: 21 };
+  var CREW_DEFAULT = 21;
+  /*
+   * 手で操作するテスター（ログイン画面に出すのはこの5名だけ）。ほかのクルーは自動で応答するテスター
+   * [店舗の並び順, 店舗の中の番号] → 番号ごとのパターン（PATTERNS[k % 13]）
+   *   テスター1: 鵜の木駅前店・希望未提出 / 2: 大田久が原店・全時間帯 / 3: 京急蒲田駅前店・期限超過
+   *   4: サンライズ蒲田店・例外日あり（応援登録あり） / 5: 環八蒲田四丁目店・提出済み
+   */
+  var MANUAL = [[0, 10], [1, 5], [2, 12], [3, 9], [4, 11]];
+  function manualNo(li, k) {
+    for (var i = 0; i < MANUAL.length; i++) if (MANUAL[i][0] === li && MANUAL[i][1] === k) return i + 1;
+    return 0;
+  }
   function crewRng(li, k) { return rng(20261208 + li * 7919 + k * 104729); }
   function crewCountFor(locId, counts) {
     var c = counts || CREW_COUNTS;
@@ -211,7 +222,7 @@
       }
       cr();
       // パターンは店舗の中で順番に回す（どの店舗にも13パターンが混ざる）
-      var pat = PATTERNS[(slots[i].k + slots[i].li * 5) % PATTERNS.length];
+      var pat = PATTERNS[slots[i].k % PATTERNS.length];
       users.push({
         id: 'c' + pad3(i + 1),
         testerId: 'T' + pad3(i + 1),
@@ -227,6 +238,8 @@
         pattern: pat.key,
         seedKey: slots[i].li + ':' + slots[i].k
       });
+      var mn = manualNo(slots[i].li, slots[i].k);
+      if (mn) users[users.length - 1].manualNo = mn;
     }
     // title: 役職マスターの GM / AM。role は画面の権限（corp=全店、store=担当店舗だけ）
     users.push({ id: 'a_corp', testerId: 'T-GM', order: 0, name: '高橋 誠', email: 'gm@example.test', title: 'GM', role: 'corp', locationIds: locations.map(function (l) { return l.id; }), isTester: true });
@@ -382,8 +395,72 @@
     }
   }
 
+  // テスターのその日の希望（同じ人・同じ日なら毎回同じ。勤務不可曜日は呼ぶ側で除く）
+  function wishRec(state, u, d) {
+    var sk = u.seedKey.split(':');
+    var pat = PATTERNS.filter(function (x) { return x.key === u.pattern; })[0];
+    var base = state.seedMonth || state.currentMonth;
+    var di = Math.round((Date.parse(d + 'T00:00:00Z') - Date.parse(base + '-01T00:00:00Z')) / 86400000);
+    var idx = di + 7 * ((Number(sk[0]) * 10) % 12);
+    var r;
+    if (di >= 0 && idx < 62 + 7 * 12) {
+      var avr = crewRng(200, Number(sk[1]));
+      for (var n = 0; n <= idx; n++) r = avr();
+    } else r = crewRng(300 + Number(sk[0]), Number(sk[1]) * 1000 + Math.abs(di))();
+    if (r < 0.12) return { status: 'unavailable', ranges: [] };
+    if (r < 0.7) return { status: 'available', ranges: E.applyStamp([], stampRanges(state, pat.bands), false) };
+    return null;
+  }
+  function isBot(u) { return !!(u && u.isTester && u.role === 'employee' && u.seedKey && !u.manualNo); }
+
+  /*
+   * 自動で応答するテスター（テスト環境だけ）。通知を受け取ったらすぐに返す
+   *   催促: 提出できれば、その期間の希望を入れて提出する（期限後で許可が無ければ既読だけ）
+   *   ヘルプ募集: 本人の設定で受けられる人のうち、およそ6割が応募する
+   *   確定・お知らせ: 既読にする
+   * 手で操作するテスター（manualNo）と、テスター以外の利用者には何もしない
+   */
+  function botReply(state, msg) {
+    var out = { submitted: 0, volunteered: 0, read: 0 };
+    if (!isTestEnv()) return out;
+    var at = now() + 1000;
+    var period = null;
+    if (msg.type === 'remind' && msg.caseKey) {
+      var parts = String(msg.caseKey).split(':');
+      period = E.periodOf(parts[0], parts[1]);
+    }
+    var help = msg.type === 'help' && msg.meta ? state.helpRequests.filter(function (r) { return r.id === msg.meta.helpId; })[0] : null;
+    msg.to.forEach(function (uid) {
+      var u = state.users.filter(function (x) { return x.id === uid; })[0];
+      if (!isBot(u)) return;
+      msg.readBy[uid] = new Date(at).toISOString();
+      out.read++;
+      if (period && canSubmit(state, u, period)) {
+        var prof = state.profiles[uid] || {};
+        E.periodDates(period).forEach(function (d) {
+          var key = uid + '|' + d;
+          if (state.availability[key] || E.isNgDay(prof, d)) return;
+          var rec = wishRec(state, u, d);
+          if (rec) state.availability[key] = rec;
+        });
+        state.submissions[uid + '|' + period.id] = { submittedAt: new Date(at).toISOString(), late: isClosed(state, u.homeLocationId, period), auto: true };
+        out.submitted++;
+      }
+      if (help && !helpBlocked(state, uid, help.date)) {
+        var sk = u.seedKey.split(':');
+        if (crewRng(400 + Number(sk[0]), Number(sk[1]))() < 0.6) {
+          help.volunteers = (help.volunteers || []).filter(function (v) { return v.uid !== uid; });
+          help.volunteers.push({ uid: uid, at: new Date(at).toISOString(), status: 'pending', auto: true });
+          out.volunteered++;
+        }
+      }
+    });
+    return out;
+  }
+
   function seedTesters(state, rand, counts) {
     var cur = state.currentMonth;
+    state.seedMonth = cur; // テスターの希望の並びの起点（wishRec）
     var next = shiftMonth(cur, 1);
     var locs = activeLocations(state);
     var users = buildTesters(rand, locs, counts);
@@ -394,6 +471,7 @@
       // 本人ごとの乱数（店舗・番号から決まる。buildTesters で使った分の続き）
       var sk = u.seedKey.split(':');
       var rand = crewRng(Number(sk[0]) + 100, Number(sk[1]));
+      void rand;
       var open = openPeriod(state, u.homeLocationId);
       var prof = defaultProfile();
       prof.ngDays = (pat.ngDays || []).slice();
@@ -423,13 +501,12 @@
       if (rand() < 0.3) ps[1] = { name: '短時間', from: h(10), to: h(14), pref: false };
       state.personalStamps[u.id] = ps;
       // 希望: 今月と来月（未提出の人は受付中の期間から先を空ける。勤務不可の日は入れない）
+      // 希望の出し方は「店舗の中で k 番目の人」ごとに共通の並びを、店舗ごとに1週ずつずらして使う
+      // （どの店舗にも同じような希望の人がそろい、店舗による偏りが出ない）
       E.monthDates(cur).concat(E.monthDates(next)).forEach(function (d) {
         if (pat.status === 'unsubmitted' && d >= open.start) return;
         if (E.isNgDay(prof, d)) return;
-        var r = rand();
-        var rec = null;
-        if (r < 0.12) rec = { status: 'unavailable', ranges: [] };
-        else if (r < 0.7) rec = { status: 'available', ranges: E.applyStamp([], stampRanges(state, pat.bands), false) };
+        var rec = wishRec(state, u, d);
         if (rec) state.availability[u.id + '|' + d] = rec;
       });
       seedSubmissions(state, u, pat);
@@ -610,6 +687,7 @@
     PERSONAL_SLOTS: PERSONAL_SLOTS,
     PATTERNS: PATTERNS,
     CREW_COUNTS: CREW_COUNTS,
+    isBot: isBot,
     load: function () {
       var s = read();
       if (!s || s.version !== VERSION) { s = s ? migrate(s) : null; if (!s || s.version !== VERSION) s = seed(); write(s); }
@@ -647,14 +725,18 @@
       var st = cooldownStatus(latest, req);
       if (!st.send.length) return { ok: false, sent: [], blocked: st.blocked, nextAt: st.nextAt, state: latest };
       var at = now();
-      latest.messages.unshift({ id: 'msg' + latest.nextId++, type: req.type, caseKey: req.caseKey, version: req.version, locationId: req.loc, fromName: req.fromName, to: st.send.slice(), text: req.text, at: new Date(at).toISOString(), readBy: {}, meta: req.meta || null });
+      var msg = { id: 'msg' + latest.nextId++, type: req.type, caseKey: req.caseKey, version: req.version, locationId: req.loc, fromName: req.fromName, to: st.send.slice(), text: req.text, at: new Date(at).toISOString(), readBy: {}, meta: req.meta || null };
+      latest.messages.unshift(msg);
+      // テスト環境: 自動で応答するテスターがすぐに返す
+      var bot = botReply(latest, msg);
       st.send.forEach(function (uid) { latest.notifyLog.push({ type: req.type, loc: req.loc, caseKey: req.caseKey, uid: uid, at: at, version: req.version }); });
       // 送信履歴は60日分を残す
       latest.notifyLog = latest.notifyLog.filter(function (e) { return e.at > at - 60 * 86400000; });
       latest.rev += 1;
       if (audit) { audit.detail = (audit.detail || '') + ' → ' + st.send.length + '名'; addAudit(latest, audit); }
+      if (bot.submitted || bot.volunteered) addAudit(latest, { type: 'hBot', loc: req.loc, actor: 'テスター（自動）', detail: '提出 ' + bot.submitted + '名・応募 ' + bot.volunteered + '名' });
       write(latest);
-      return { ok: true, sent: st.send, blocked: st.blocked, nextAt: st.nextAt, state: latest };
+      return { ok: true, sent: st.send, blocked: st.blocked, nextAt: st.nextAt, bot: bot, state: latest };
     },
     cooldownStatus: cooldownStatus,
     cooldownMs: cooldownMs,
