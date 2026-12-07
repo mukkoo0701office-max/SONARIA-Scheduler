@@ -463,3 +463,8 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .apply-bar { position: sticky; bottom: 0; z-index: 15; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: #fff; border: 1px solid var(--over); border-radius: var(--radius-card); box-shadow: 0 -4px 16px rgba(24,43,69,.12); }
 .deadline-bar { flex-wrap: wrap; }
 .deadline-bar .btn { margin-left: auto; }
+
+/* テスト用コマンド（どの画面の一番下にも） */
+.test-foot { margin-top: 8px; padding: 16px; border-top: 2px dashed var(--control); background: var(--subtle); display: grid; gap: 8px; max-width: none; }
+.test-foot > * { max-width: 560px; width: 100%; margin-left: auto; margin-right: auto; }
+.test-foot-title { margin: 0; font-weight: 700; color: var(--navy); }

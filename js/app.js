@@ -130,8 +130,23 @@
       (ui.banner ? '<div class="banner" role="status">' + esc(ui.banner) + '</div>' : '') +
       '<main class="main">' + body + '</main>' +
       '<div class="toast" role="status" aria-live="polite">' + (ui.toast ? '<span>' + esc(ui.toast) + '</span>' : '') + '</div>' +
-      '<footer class="foot"><button type="button" class="link" data-act="reset">' + esc(t('resetData')) + '</button></footer>';
+      testFooter();
     initWheels();
+  }
+  /*
+   * テスト用コマンド: どの画面の一番下にも出す（テスト環境だけ）
+   * 「テスト全体をリセット」= 保存データを最初の状態に戻す（テスター・希望・シフト・通知・設定のすべて）
+   * 押し間違いを防ぐため、もう一度押して確定する
+   */
+  function testFooter() {
+    if (!St.isTestEnv()) return '';
+    var ask = ui.resetAsk;
+    return '<footer class="foot test-foot"><p class="test-foot-title">🧪 ' + esc(t('testCommands')) + '</p>' +
+      (ask ? '<p class="small"><strong>' + esc(t('resetAllConfirm')) + '</strong></p><div class="btn-row">' +
+        '<button type="button" class="btn btn-danger" data-act="resetall">' + esc(t('resetAllDo')) + '</button>' +
+        '<button type="button" class="btn btn-ghost" data-act="resetask" data-v="">' + esc(t('cancel')) + '</button></div>' :
+        '<button type="button" class="btn btn-block" data-act="resetask" data-v="1">' + esc(t('resetAll')) + '</button><p class="muted small">' + esc(t('resetAllHelp')) + '</p>') +
+      '</footer>';
   }
   function header(me) {
     var langs = I.languages.map(function (l) {
@@ -186,6 +201,10 @@
     var testers = S.users.filter(function (u) { return u.role === 'employee'; });
     function opt(u) {
       var role = u.role === 'employee' ? t('crew') + '・' + locName(u.homeLocationId) : St.roleName(S, u.title || 'AM');
+      if (u.manualNo) {
+        var pat = St.PATTERNS.filter(function (x) { return x.key === u.pattern; })[0];
+        return '<option value="' + u.id + '">' + esc(t('testerN', u.manualNo) + '：' + u.name + '（' + locName(u.homeLocationId) + '・' + (pat ? pat.label : '') + '）') + '</option>';
+      }
       return '<option value="' + u.id + '">' + esc(u.name + '（' + role + '）') + '</option>';
     }
     if (!S.users.length) {
@@ -194,8 +213,11 @@
         (St.isTestEnv() ? '<button type="button" class="btn btn-primary btn-block" data-act="tdregen">' + icon('testdata') + ' ' + esc(t('tdRegen')) + '</button>' : '') + '</section>';
     }
     // クルーは店舗ごとにまとめる
+    // 手で操作するテスター（5名）と、テスター以外の利用者だけを出す。ほかのテスターは自動で応答する
+    var manual = testers.filter(function (u) { return u.manualNo; }).sort(function (a, b) { return a.manualNo - b.manualNo; });
     var byStore = {};
-    testers.forEach(function (u) { (byStore[u.homeLocationId] = byStore[u.homeLocationId] || []).push(u); });
+    testers.filter(function (u) { return !u.isTester || (!u.manualNo && !St.isBot(u)); }).forEach(function (u) { (byStore[u.homeLocationId] = byStore[u.homeLocationId] || []).push(u); });
+    var bots = testers.filter(function (u) { return St.isBot(u); }).length;
     return '<section class="card narrow">' +
       '<h1 class="h1">' + esc(t('loginTitle')) + '</h1>' +
       '<p class="muted">' + esc(t('loginHelp')) + '</p>' +
@@ -203,9 +225,11 @@
       '<label class="lbl" for="acct">' + esc(t('account')) + '</label>' +
       '<select id="acct" class="sel">' +
       '<optgroup label="' + esc(t('groupAdmins')) + '">' + admins.map(opt).join('') + '</optgroup>' +
+      (manual.length ? '<optgroup label="' + esc(t('groupManual')) + '">' + manual.map(opt).join('') + '</optgroup>' : '') +
       Object.keys(byStore).map(function (lid) { return '<optgroup label="' + esc(t('crew') + '・' + locName(lid)) + '">' + byStore[lid].map(opt).join('') + '</optgroup>'; }).join('') +
       '</select>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="login">' + esc(t('enter')) + '</button>' +
+      (bots ? '<p class="muted small">🤖 ' + esc(t('botNote', bots)) + '</p>' : '') +
       '</section>';
   }
 
@@ -1573,7 +1597,7 @@
         var d = dr[u.id] || { home: u.homeLocationId, support: u.supportLocationIds.slice() };
         var prof = S.profiles[u.id] || {};
         var open = ui.adm.staffOpen === u.id;
-        var badges = (((prof.ngDays || []).length) ? '<span class="tag tag-ng">❌' + WEEK_ORDER.filter(function (w) { return prof.ngDays.indexOf(w) >= 0; }).map(wdName).join('') + '</span>' : '') +
+        var badges = (u.manualNo ? '<span class="tag tag-fixed">' + esc(t('testerN', u.manualNo)) + '</span>' : St.isBot(u) ? '<span class="tag" title="' + esc(t('botShort')) + '">🤖</span>' : '') + (((prof.ngDays || []).length) ? '<span class="tag tag-ng">❌' + WEEK_ORDER.filter(function (w) { return prof.ngDays.indexOf(w) >= 0; }).map(wdName).join('') + '</span>' : '') +
           (prof.helpPref === 'no' ? '<span class="tag">' + esc(t('helpPrefNo')) + '</span>' : '') +
           ((S.fixedPatterns || []).some(function (x) { return x.userId === u.id; }) ? '<span class="tag tag-fixedpat">📌</span>' : '') +
           (u.supportLocationIds.length ? '<span class="tag">' + esc(t('support')) + '</span>' : '') +
@@ -2199,10 +2223,17 @@
         prefSet({ userId: ui.userId, lang: I.lang });
         break;
       case 'logout': ui.userId = null; prefSet({ lang: I.lang }); break;
-      case 'reset':
-        if (!window.confirm(t('resetConfirm'))) return;
-        S = St.reset(); resetEmp(); resetAdm();
+      case 'resetask': ui.resetAsk = !!v; break;
+      case 'resetall': {
+        // テスト全体のリセット。入っていた人のアカウントが作り直した後にもあれば、そのまま続ける
+        var keep = ui.userId;
+        S = St.reset(); resetEmp(); resetAdm(); ui.dt = {};
+        ui.resetAsk = false;
+        if (!userById(keep)) { ui.userId = null; prefSet({ lang: I.lang }); }
+        ui.toast = t('resetAllDone');
+        window.scrollTo(0, 0);
         break;
+      }
 
       // ---- 従業員 ----
       case 'etab': M.tab = v; break;
@@ -2523,7 +2554,7 @@
           text: t('helpRecruitMsg', locName(rq.fromLoc), helpWhen(rq), rq.count - (rq.helpers || []).length, fmtDL(helpDeadline(rq))) + (rq.note ? '\n' + rq.note : '') },
           { type: 'hHelp', loc: rq.fromLoc, actor: me.name, detail: t('ntype_help') + ' ' + locName(rq.fromLoc) + ' ' + helpWhen(rq) });
         S = hr.state;
-        ui.toast = hr.ok ? t('helpRecruitSent', hr.sent.length) : hr.stale ? t('staleBanner') : t('cooldownAll', fmtDT(new Date(hr.nextAt).toISOString()));
+        ui.toast = hr.ok ? t('helpRecruitSent', hr.sent.length) + (hr.bot && hr.bot.volunteered ? ' ' + t('botVolunteered', hr.bot.volunteered) : '') : hr.stale ? t('staleBanner') : t('cooldownAll', fmtDT(new Date(hr.nextAt).toISOString()));
         break;
       }
       case 'hvol':
@@ -2645,7 +2676,7 @@
         // 保存側でクールタイムを判定して送る（二重タップ・別の端末からの再送も止まる）
         var rr = St.send(S, { type: 'remind', loc: A.loc, caseKey: A.subPeriod.id, to: A.remindPick.ids.slice(), text: text, fromName: me.name }, { type: 'hMessage', loc: A.loc, actor: me.name, detail: t('ntype_remind') + ' ' + locName(A.loc) + ' ' + periodLabel(A.subPeriod) });
         S = rr.state;
-        ui.toast = rr.ok ? t('remindSentAt', rr.sent.length, fmtDT(new Date(St.now() + St.cooldownMs(S, 'remind')).toISOString())) : rr.stale ? t('staleBanner') : t('cooldownAll', fmtDT(new Date(rr.nextAt).toISOString()));
+        ui.toast = rr.ok ? t('remindSentAt', rr.sent.length, fmtDT(new Date(St.now() + St.cooldownMs(S, 'remind')).toISOString())) + (rr.bot && rr.bot.submitted ? ' ' + t('botSubmitted', rr.bot.submitted) : '') : rr.stale ? t('staleBanner') : t('cooldownAll', fmtDT(new Date(rr.nextAt).toISOString()));
         break;
       }
       case 'broadcastsend': {
