@@ -284,15 +284,15 @@
     var mine = S.personalStamps[me.id] || [];
     for (var i = 0; i < St.PERSONAL_SLOTS; i++) {
       var p = mine[i];
-      if (p) html += stampBtn('p' + i, p.name, rangeText(p.from, p.to) + (p.pref ? ' ◎' : ''), 'stamp-mine');
+      if (p) html += stampBtn('p' + i, p.name, rangeText(p.from, p.to), 'stamp-mine');
       else html += '<button type="button" class="stamp stamp-empty" data-act="gosettings"><span class="stamp-name">' + esc(t('stampEmpty')) + '</span><span class="stamp-time">' + esc(t('stampAddInSettings')) + '</span></button>';
     }
     html += stampBtn('custom', t('stampCustom'), t('stampCustomHelp'), 'stamp-tool') + '</div>';
-    var prefOn = ui.emp.pref;
+    // 3段目: 勤務不可・消す（スタンプ）／リセット（この期間の希望を全部消す操作。確認してから消す・元に戻せる）
     html += '<div class="stamps stamps-tools">' +
       stampBtn('unavailable', '× ' + t('stUnavailable'), '', 'stamp-tool') +
-      stampBtn('clear', t('stClear'), '', 'stamp-tool stamp-clear') +
-      '<button type="button" class="stamp stamp-pref' + (prefOn ? ' on' : '') + '" aria-pressed="' + prefOn + '" data-act="pref"><span class="stamp-name">◎ ' + esc(t('prefShort')) + '</span><span class="stamp-time">' + esc(prefOn ? t('prefOn') : t('prefOff')) + '</span></button>' +
+      stampBtn('clear', t('stClear'), t('stClearHelp'), 'stamp-tool stamp-clear') +
+      '<button type="button" class="stamp stamp-reset" data-act="wishreset"><span class="stamp-name">↺ ' + esc(t('wishReset')) + '</span><span class="stamp-time">' + esc(t('wishResetHelp')) + '</span></button>' +
       '</div>';
     if (cur === 'custom') {
       html += '<div class="sub-panel"><p class="small muted">' + esc(t('customHelp')) + '</p>';
@@ -344,7 +344,7 @@
       var st = !rec ? 'none' : rec.status === 'unavailable' ? 'unavailable' : 'available';
       var pref = recPref(rec);
       var marks = dayMarks(me, rec);
-      var label = fmtDate(d) + '：' + (rec ? (rec.status === 'unavailable' ? t('stUnavailable') : (rec.ranges || []).map(function (r) { return rangeText(r.from, r.to) + (r.pref ? '◎' : ''); }).join('、')) : t('stUnanswered')) + (fixed[d] ? '／' + t('fixed') : '');
+      var label = fmtDate(d) + '：' + (rec ? (rec.status === 'unavailable' ? t('stUnavailable') : (rec.ranges || []).map(function (r) { return rangeText(r.from, r.to); }).join('、')) : t('stUnanswered')) + (fixed[d] ? '／' + t('fixed') : '');
       return '<button type="button" class="day st-' + st + (pref ? ' is-pref' : '') + (ui.emp.day === d ? ' sel' : '') + (d === S.today ? ' today' : '') + '" data-act="day" data-d="' + d + '" aria-label="' + esc(label) + '">' +
         '<span class="dn">' + (d.slice(8) === '01' || d === p.start ? Number(d.slice(5, 7)) + '/' : '') + Number(d.slice(8)) + (pref ? '<span class="pref-mk" aria-hidden="true">◎</span>' : '') + '</span>' +
         '<span class="mk" aria-hidden="true">' + marksHtml(marks) + '</span>' +
@@ -360,8 +360,7 @@
     html += '</div><div class="btn-row">' +
       '<button type="button" class="btn btn-sm" data-act="bulk" data-v="weekdays">' + esc(t('bulkWeekdays')) + '</button>' +
       '<button type="button" class="btn btn-sm" data-act="bulk" data-v="weekends">' + esc(t('bulkWeekends')) + '</button>' +
-      '<button type="button" class="btn btn-sm" data-act="bulk" data-v="copyprev">' + esc(t('bulkCopyPrevPeriod')) + '</button>' +
-      '<button type="button" class="btn btn-sm" data-act="bulk" data-v="clear">' + esc(t('bulkClearPeriod')) + '</button></div></details>' +
+      '<button type="button" class="btn btn-sm" data-act="bulk" data-v="copyprev">' + esc(t('bulkCopyPrevPeriod')) + '</button></div></details>' +
       '<div class="btn-row"><button type="button" class="btn btn-sm" data-act="undo"' + (ui.emp.undo.length ? '' : ' disabled') + '>↶ ' + esc(t('undo')) + '</button></div>';
     return html;
   }
@@ -384,8 +383,7 @@
       html += '<div class="range-row">' +
         sel('', 'aria-label="' + esc(t('from')) + '" data-act="rng" data-i="' + i + '" data-k="from"' + (editable ? '' : ' disabled'), timeOptions(r.from, 0, FROM_MAX)) + '〜' +
         sel('', 'aria-label="' + esc(t('to')) + '" data-act="rng" data-i="' + i + '" data-k="to"' + (editable ? '' : ' disabled'), timeOptions(r.to, 30, TO_MAX)) +
-        (editable ? '<button type="button" class="chip chip-sm' + (r.pref ? ' on' : '') + '" aria-pressed="' + !!r.pref + '" data-act="rngpref" data-i="' + i + '">◎</button>' +
-          '<button type="button" class="btn btn-sm btn-ghost" data-act="rngdel" data-i="' + i + '">' + esc(t('removeRange')) + '</button>' : (r.pref ? ' ◎' : '')) +
+        (editable ? '<button type="button" class="btn btn-sm btn-ghost" data-act="rngdel" data-i="' + i + '">' + esc(t('removeRange')) + '</button>' : '') +
         '</div>';
     });
     if ((rec.ranges || []).some(function (r) { return r.to <= r.from; })) html += '<p class="err">' + esc(t('errRange')) + '</p>';
@@ -401,8 +399,7 @@
     });
     var prof = S.profiles[me.id] || {};
     return '<section class="card"><h2 class="h2">' + esc(t('review')) + '</h2>' +
-      '<p class="review"><span>' + esc(t('reviewAvail', avail)) + '</span><span>' + esc(t('reviewNg', ng)) + '</span><span class="' + (none ? 'warn' : '') + '">' + esc(t('reviewNone', none)) + '</span></p>' +
-      (none ? '<p class="muted small">' + esc(t('reviewNoneHelp')) + '</p>' : '') +
+      '<p class="review"><span>' + esc(t('reviewAvail', avail)) + '</span><span>' + esc(t('reviewNg', ng)) + '</span></p>' +
       '<p class="muted small">' + esc(t('targetsSummary', targetText(prof))) + ' <button type="button" class="link" data-act="gosettings">' + esc(t('changeInSettings')) + '</button></p>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="submit">' + esc(sub && sub.submittedAt ? t('resubmit') : t('submit')) + '</button></section>';
   }
@@ -432,7 +429,7 @@
       var p = mine[i];
       if (ui.emp.editStamp === i) { html += personalEditor(i); continue; }
       html += '<div class="mystamp" style="' + colorVars(S.settings.personalColor) + '"><div class="mystamp-body"><span class="muted small">' + esc(t('stampEditTitle', i + 1)) + '</span>' +
-        (p ? '<strong>' + esc(p.name) + (p.pref ? ' ◎' : '') + '</strong><span class="tnum">' + esc(rangeText(p.from, p.to)) + '</span>' : '<strong class="muted">' + esc(t('stampEmpty')) + '</strong>') + '</div>' +
+        (p ? '<strong>' + esc(p.name) + '</strong><span class="tnum">' + esc(rangeText(p.from, p.to)) + '</span>' : '<strong class="muted">' + esc(t('stampEmpty')) + '</strong>') + '</div>' +
         '<button type="button" class="btn btn-sm" data-act="pedit" data-i="' + i + '">' + esc(p ? t('edit2') : t('stampAdd')) + '</button></div>';
     }
     html += '</section>';
@@ -461,7 +458,6 @@
       '<label class="lbl">' + esc(t('stampNameLabel')) + '<input class="inp" maxlength="12" data-act="pname" value="' + esc(d.name) + '"></label>' +
       '<div class="range-row">' + sel('', 'aria-label="' + esc(t('from')) + '" data-act="pfrom"', timeOptions(d.from, 0, FROM_MAX)) + '〜' +
       sel('', 'aria-label="' + esc(t('to')) + '" data-act="pto"', timeOptions(d.to, 30, TO_MAX)) + '</div>' +
-      '<label class="check"><input type="checkbox" data-act="ppref"' + (d.pref ? ' checked' : '') + '> ◎ ' + esc(t('prefLabel')) + '</label>' +
       (d.to <= d.from ? '<p class="err">' + esc(t('errRange')) + '</p>' : '') +
       '<div class="btn-row"><button type="button" class="btn btn-sm btn-primary" data-act="psave"' + (d.to <= d.from ? ' disabled' : '') + '>' + esc(t('save')) + '</button>' +
       '<button type="button" class="btn btn-sm btn-ghost" data-act="pcancel">' + esc(t('cancel')) + '</button>' +
@@ -1331,8 +1327,8 @@
     if (!def.ranges.length) return cur;
     var base = cur && cur.status !== 'unavailable' ? (cur.ranges && cur.ranges.length ? cur.ranges : [{ from: 0, to: DAY }]) : [];
     if (cur && cur.status === 'preferred') base = base.map(function (r) { return { from: r.from, to: r.to, pref: true }; });
-    // 本人用スタンプを選んだときは、そのスタンプの希望度が ui.emp.pref に入っている
-    var ranges = E.applyStamp(base, def.ranges, ui.emp.pref);
+    // 希望度（◎）は使わない。空欄は「そこまで希望していない」日として扱う
+    var ranges = E.applyStamp(base, def.ranges, false);
     return ranges.length ? { status: 'available', ranges: ranges } : null;
   }
   function editRanges(me, fn) {
@@ -1396,10 +1392,17 @@
 
       // ---- 従業員 ----
       case 'etab': M.tab = v; break;
-      case 'stamp': M.stamp = v; { var pd = stampDef(me, v); if (v.charAt(0) === 'p' && pd) M.pref = !!pd.pref; } break;
+      case 'stamp': M.stamp = v; break;
+      case 'wishreset': {
+        var rp = empPeriod(me);
+        if (!window.confirm(t('wishResetConfirm', periodLabel(rp)))) return;
+        bulk(me, 'clear');
+        M.day = null;
+        ui.toast = t('wishResetDone');
+        break;
+      }
       case 'gosettings': M.tab = 'settings'; scrollTo = 'mystamps'; break;
       case 'msgread': { var mid = el.getAttribute('data-id'); commit(function (s) { s.messages.forEach(function (m) { if (m.id === mid) { m.readBy = m.readBy || {}; m.readBy[me.id] = new Date().toISOString(); } }); }); break; }
-      case 'pref': M.pref = !M.pref; break;
       case 'period': M.period = E.shiftPeriod(empPeriod(me), Number(v)); M.day = null; M.undo = []; break;
       case 'day': {
         var d = el.getAttribute('data-d');
@@ -1418,7 +1421,6 @@
       case 'bulkwd': bulk(me, 'wd', Number(v)); break;
       case 'rngadd': editRanges(me, function (r) { var l = r[r.length - 1]; r.push(l ? { from: Math.min(l.to, FROM_MAX), to: Math.min(l.to + 240, TO_MAX) } : { from: 600, to: 1080 }); }); break;
       case 'rngdel': editRanges(me, function (r) { r.splice(Number(el.getAttribute('data-i')), 1); }); break;
-      case 'rngpref': editRanges(me, function (r) { var x = r[Number(el.getAttribute('data-i'))]; x.pref = !x.pref; }); break;
       case 'custadd': { var lc = M.custom[M.custom.length - 1]; M.custom.push({ from: Math.min(lc.to, FROM_MAX), to: Math.min(lc.to + 180, TO_MAX) }); break; }
       case 'custdel': M.custom.splice(Number(el.getAttribute('data-i')), 1); break;
       case 'custsave': {
@@ -1428,7 +1430,7 @@
         for (var k = 0; k < St.PERSONAL_SLOTS; k++) if (!list[k]) { free = k; break; }
         var r0 = M.custom[0];
         M.editStamp = free >= 0 ? free : 0;
-        M.stampDraft = { name: t('customDefaultName'), from: r0.from, to: r0.to, pref: M.pref };
+        M.stampDraft = { name: t('customDefaultName'), from: r0.from, to: r0.to, pref: false };
         M.tab = 'settings';
         scrollTo = 'mystamps';
         if (free < 0) ui.toast = t('stampFull');
@@ -1756,7 +1758,6 @@
       case 'cust': M.custom[i][el.getAttribute('data-k')] = n; break;
       case 'pfrom': M.stampDraft.from = n; break;
       case 'pto': M.stampDraft.to = n; break;
-      case 'ppref': M.stampDraft.pref = el.checked; break;
       case 'sloc': M.storeLoc = el.value; break;
       case 'loc': A.loc = el.value; A.gap = null; A.cell = null; break;
       case 'cellf': A.cellRange.from = n; break;

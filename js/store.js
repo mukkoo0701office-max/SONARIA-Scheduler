@@ -258,7 +258,7 @@
         if (skip[u.id] && d >= open.start) return;
         var rec = null;
         if (r < 0.14) rec = { status: 'unavailable', ranges: [] };
-        else if (r < 0.66) rec = { status: 'available', ranges: E.applyStamp([], stampRanges(state, ids, u.homeLocationId), rand() < 0.22) };
+        else if (r < 0.66) rec = { status: 'available', ranges: E.applyStamp([], stampRanges(state, ids, u.homeLocationId), false) };
         if (rec) state.availability[u.id + '|' + d] = rec;
       });
       // 提出: 受付中の期間より前は提出済み。受付中の期間は未提出の15名以外が提出済み
