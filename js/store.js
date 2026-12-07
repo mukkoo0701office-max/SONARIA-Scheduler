@@ -219,6 +219,7 @@
       assignments: [],
       requests: [],
       messages: [],
+      helpRequests: [],
       audit: [],
       nextId: 1,
       settings: { step: 30, stamps: clone(STAMPS), stampsVersion: 1, allColor: 'teal', personalColor: 'pink' }
@@ -270,6 +271,12 @@
     });
     users.forEach(function (u) { delete u._type; });
 
+    // ヘルプ依頼の例: 3号店が、受付中の期間の最初の土曜 18:00〜22:00 に1名を1号店・2号店へ依頼（スタッフにも募集）
+    var hp = openPeriod(state, 's3');
+    var sat = hp.start;
+    while (E.weekday(sat) !== 6) sat = E.addDays(sat, 1);
+    state.helpRequests.push({ id: 'help0', fromLoc: 's3', toLocs: ['s1', 's2'], date: sat, from: h(18), to: h(22), count: 1, note: '夕方のピークに1名お願いします', staffCall: true, status: 'open', createdBy: '3号店 店長', at: new Date().toISOString(), helpers: [], volunteers: [] });
+
     // 確定シフト: 受付中の期間より前の日（今月分）だけ、仮配置案で埋めて公開済みにする
     E.monthDates(cur).forEach(function (d) {
       state.locations.forEach(function (loc) {
@@ -305,6 +312,8 @@
     load: function () {
       var s = read();
       if (!s || s.version !== VERSION) { s = seed(); write(s); }
+      // 後から足した項目（テストデータを作り直さずに使えるように）
+      if (!s.helpRequests) s.helpRequests = [];
       s.today = todayTokyo();
       return s;
     },

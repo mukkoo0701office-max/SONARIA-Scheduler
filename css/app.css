@@ -336,3 +336,11 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .stp-lbl { min-width: 96px; }
 .stamp-reset { background: #fff; border-left: 6px solid var(--control); }
 .stamp-reset .stamp-name { color: var(--short); }
+
+/* ---------- 2026-12-07 追加: 店舗スコープ・ヘルプ ---------- */
+.store-name { font-size: 15px; color: var(--navy); }
+.wk-other { display: block; font-size: 10px; color: var(--muted); background: var(--subtle); border: 1px dashed var(--control); border-radius: 6px; padding: 0 4px; white-space: nowrap; }
+.tag-help { background: #FCE7F6; color: #9E165F; border-color: transparent; }
+.shift-card.other { border-left-color: var(--control); background: var(--subtle); }
+.help-card { border-left-color: #EE46BC; }
+.help-call { border: 2px solid #EE46BC; }
