@@ -215,3 +215,39 @@ test('仮配置案: 前日の夜勤明け（翌3:00まで）の人を、続け�
   const added = E.autoFill({ users, availability: av, assignments: prev }, 's1', D, req);
   assert.equal(added.length, 0);
 });
+
+test('ワンオペ: 特定日の時間帯だけ必要人数を1人に上書きする（雛形より優先）', () => {
+  const req = [{ from: 0, to: H(9), count: 2 }, { from: H(9), to: H(14), count: 3 }];
+  const ov = [{ date: D, from: H(2), to: H(5), count: 1 }];
+  const out = E.applyOverrides(req, ov, D);
+  const cov = E.coverage(out, [], D);
+  assert.equal(cov[H(1) / 15].need, 2);
+  assert.equal(cov[H(3) / 15].need, 1);
+  assert.equal(cov[H(10) / 15].need, 3);
+});
+
+test('ワンオペ: 23:00〜翌05:00 の例外は、翌日の 0:00〜05:00 にも効く', () => {
+  const req = [{ from: 0, to: H(9), count: 2 }];
+  const ov = [{ date: E.addDays(D, -1), from: H(23), to: H(29), count: 1 }];
+  const cov = E.coverage(E.applyOverrides(req, ov, D), [], D);
+  assert.equal(cov[H(4) / 15].need, 1);
+  assert.equal(cov[H(6) / 15].need, 2);
+});
+
+test('募集期間: 週は月曜〜日曜、2週は基準日から14日ごと、月は1日〜末日', () => {
+  assert.deepEqual(E.periodOf('week', '2026-12-10'), { id: 'week:2026-12-07', unit: 'week', start: '2026-12-07', end: '2026-12-13' });
+  const two = E.periodOf('2week', '2026-12-10');
+  assert.equal((Date.parse(two.start) - Date.parse('2026-01-05')) / 86400000 % 14, 0);
+  assert.equal(E.periodDates(two).length, 14);
+  assert.deepEqual(E.periodOf('month', '2027-02-10'), { id: 'month:2027-02-01', unit: 'month', start: '2027-02-01', end: '2027-02-28' });
+  assert.equal(E.shiftPeriod(E.periodOf('month', '2026-12-10'), 1).start, '2027-01-01');
+  assert.equal(E.shiftPeriod(E.periodOf('week', '2026-12-10'), -1).start, '2026-11-30');
+});
+
+test('募集期間: 受付中は締切（開始の n 日前）を過ぎていない、いちばん近い期間', () => {
+  // 今日 12/10（木）、週単位、締切は開始の3日前 → 12/14 の週は締切 12/11 なので受付中
+  assert.equal(E.openPeriod('week', 3, '2026-12-10').start, '2026-12-14');
+  // 12/12 なら 12/14 の週は締切を過ぎている → 12/21 の週
+  assert.equal(E.openPeriod('week', 3, '2026-12-12').start, '2026-12-21');
+  assert.equal(E.openPeriod('month', 10, '2026-12-07').start, '2027-01-01');
+});

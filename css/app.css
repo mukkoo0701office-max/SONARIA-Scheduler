@@ -278,3 +278,59 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .tl-bar.draft .tl-break { background: repeating-linear-gradient(135deg, rgba(24,43,69,.25), rgba(24,43,69,.25) 3px, transparent 3px, transparent 6px); }
 .tl-bar.me { background: var(--gold); color: var(--navy); font-weight: 700; }
 .lg-break { background: repeating-linear-gradient(135deg, var(--navy), var(--navy) 2px, #fff 2px, #fff 4px); }
+
+/* ---------- 2026-12-07 追加: 4タブ・色分け・お知らせ・シフト作成 ---------- */
+.seg-4 { position: sticky; top: 0; z-index: 5; box-shadow: 0 2px 8px rgba(24,43,69,.08); }
+.seg-4 .seg-btn { font-size: 13px; padding: 2px 4px; line-height: 1.25; position: relative; }
+@media (min-width: 640px) { .seg-4 .seg-btn { font-size: 15px; } }
+.badge-n { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; border-radius: 999px; background: var(--short); color: #fff; font-size: 11px; margin-left: 4px; vertical-align: 1px; }
+.notice { background: #fff; border: 2px solid var(--gold); border-radius: var(--radius-card); padding: 12px 14px; }
+.notice-from { margin: 0; font-size: 13px; color: var(--muted); }
+.notice-text { margin: 4px 0 8px; white-space: pre-wrap; }
+.shift-card.unread { border-left-color: var(--gold); }
+
+/* スタンプ: 3列にそろえ、左の色帯と淡い背景で区別する */
+.stamps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stamp { background: var(--c-bg, #fff); border-left: 6px solid var(--c-line, var(--control)); }
+.stamp .stamp-name { color: var(--c-fg, var(--ink)); }
+.stamp .stamp-time { color: var(--c-fg, var(--muted)); opacity: .85; }
+.stamp.on { background: var(--navy); border-color: var(--navy); border-left-color: var(--c-line, var(--gold)); }
+.stamp.on .stamp-name, .stamp.on .stamp-time { color: #fff; opacity: 1; }
+.stamp-mine { border-top-color: var(--control); border-right-color: var(--control); border-bottom-color: var(--control); }
+.stamp-empty { background: #fff; border-left-style: dashed; }
+.stamp-clear { background: #fff; }
+.stamp-pref { background: #fff; border-left: 6px solid var(--gold); }
+.stamp-pref.on { background: var(--navy); }
+.stamp-pref.on .stamp-name, .stamp-pref.on .stamp-time { color: #fff; }
+
+/* カレンダーの色付きの印 */
+.day .mk { display: flex; flex-wrap: wrap; justify-content: center; gap: 1px; min-height: 15px; overflow: visible; }
+.mkc { display: inline-block; background: var(--c-bg); color: var(--c-fg); border-radius: 3px; font-size: 10px; line-height: 14px; padding: 0 2px; font-weight: 700; }
+.day.st-available { border: 1px solid var(--control); }
+.day.is-pref { border: 2px solid var(--gold); }
+.pref-mk { font-size: 10px; color: var(--navy); margin-left: 1px; vertical-align: 1px; }
+.wk-wish { display: flex; flex-wrap: wrap; justify-content: center; gap: 1px; }
+
+/* シフト作成 */
+.step { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 999px; background: var(--navy); color: #fff; font-size: 13px; margin-right: 8px; vertical-align: 2px; }
+.tag-oneop { background: #EBE9FE; color: #4A1FB8; border-color: transparent; }
+.mday .m5 { font-size: 9px; background: #EBE9FE; color: #4A1FB8; border-radius: 999px; padding: 0 4px; }
+.tl-ovrow { position: relative; height: 18px; margin-bottom: 2px; }
+.tl-ov { position: absolute; top: 0; height: 18px; border-radius: 4px; background: var(--subtle); color: var(--navy); font-size: 11px; line-height: 18px; padding: 0 4px; overflow: hidden; white-space: nowrap; }
+.tl-ov.oneop { background: #EBE9FE; color: #4A1FB8; font-weight: 700; }
+
+/* 個人設定 */
+.mystamp { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-left: 6px solid var(--c-line); background: var(--c-bg); border-radius: var(--radius-ctl); padding: 8px 12px; margin-top: 8px; }
+.mystamp-body { display: flex; flex-direction: column; color: var(--c-fg); }
+.mystamp-body .muted { color: var(--c-fg); opacity: .8; }
+
+/* スタッフ管理 */
+.staff-row { align-items: center; }
+.staff-row.changed { background: #FFFBF0; }
+.staff-main { display: flex; flex-direction: column; min-width: 160px; flex: 1; }
+
+/* 色の選択 */
+.color-pick { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.swatch { width: 32px; height: 32px; border-radius: 999px; border: 2px solid var(--c-line); background: var(--c-bg); cursor: pointer; }
+.swatch.on { box-shadow: 0 0 0 3px var(--navy); }
+.stp-lbl { min-width: 96px; }

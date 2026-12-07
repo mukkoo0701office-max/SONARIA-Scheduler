@@ -435,6 +435,70 @@
     return added;
   }
 
+  // ---------- 特定日の例外（ワンオペなど） ----------
+  /*
+   * 特定日の時間帯だけ、必要人数を上書きする（雛形の人数より優先）
+   * overrides: [{ date, from, to, count }]。count=1 がワンオペ、0 は休止
+   * 1440 を超える例外（例: 23:00〜翌05:00）は翌日の 0:00〜05:00 にも効く
+   */
+  function applyOverrides(requirements, overrides, date) {
+    var ov = [];
+    (overrides || []).forEach(function (o) {
+      var ax = onDayAxis(o, date);
+      if (ax && ax.to > ax.from) ov.push({ from: ax.from, to: ax.to, count: o.count });
+    });
+    if (!ov.length) return requirements;
+    var out = [];
+    (requirements || []).forEach(function (r) {
+      subtract([{ from: r.from, to: r.to }], ov).forEach(function (p) { out.push({ from: p.from, to: p.to, count: r.count }); });
+    });
+    return out.concat(ov.filter(function (o) { return o.count > 0; }));
+  }
+
+  // ---------- 募集期間（週・2週・月） ----------
+  // 2週単位の区切りの基準日（月曜）。どの店舗でも同じ区切りになるように固定する
+  var TWO_WEEK_ANCHOR = '2026-01-05';
+  /*
+   * 日付 date を含む期間
+   * unit: 'week'（月曜はじまり7日）/ '2week'（基準日から14日ごと）/ 'month'
+   * 返り値: { id, unit, start, end }
+   */
+  function periodOf(unit, date) {
+    var start;
+    var end;
+    if (unit === 'month') {
+      start = date.slice(0, 7) + '-01';
+      var ds = monthDates(date.slice(0, 7));
+      end = ds[ds.length - 1];
+    } else if (unit === '2week') {
+      var idx = Math.floor((dayNumber(date) - dayNumber(TWO_WEEK_ANCHOR)) / 14);
+      start = addDays(TWO_WEEK_ANCHOR, idx * 14);
+      end = addDays(start, 13);
+    } else {
+      start = weekDates(date)[0];
+      end = addDays(start, 6);
+    }
+    return { id: unit + ':' + start, unit: unit, start: start, end: end };
+  }
+  function shiftPeriod(p, n) {
+    var d = n > 0 ? addDays(p.end, 1) : addDays(p.start, -1);
+    var q = periodOf(p.unit, d);
+    return Math.abs(n) > 1 ? shiftPeriod(q, n > 0 ? n - 1 : n + 1) : q;
+  }
+  function periodDates(p) {
+    var out = [];
+    for (var d = p.start; d <= p.end; d = addDays(d, 1)) out.push(d);
+    return out;
+  }
+  // 締切 = 開始日の leadDays 日前
+  function periodDeadline(p, leadDays) { return addDays(p.start, -leadDays); }
+  // いま受付中の期間（締切がまだ来ていない、いちばん近い期間）
+  function openPeriod(unit, leadDays, today) {
+    var p = periodOf(unit, today);
+    for (var i = 0; i < 12 && periodDeadline(p, leadDays) < today; i++) p = shiftPeriod(p, 1);
+    return p;
+  }
+
   return {
     DAY: DAY,
     JUDGE_STEP: JUDGE_STEP,
@@ -461,6 +525,12 @@
     defaultBreaks: defaultBreaks,
     minutesFor: minutesFor,
     candidates: candidates,
-    autoFill: autoFill
+    autoFill: autoFill,
+    applyOverrides: applyOverrides,
+    periodOf: periodOf,
+    shiftPeriod: shiftPeriod,
+    periodDates: periodDates,
+    periodDeadline: periodDeadline,
+    openPeriod: openPeriod
   };
 });
