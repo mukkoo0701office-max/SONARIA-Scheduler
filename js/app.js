@@ -1383,7 +1383,13 @@
         '<span class="mk">' + worst.slice(0, 4).map(function (x) { return '<span class="mkc" style="' + colorVars(x.s.color) + '">' + esc(stampShort(x.s)) + '</span>'; }).join('') + '</span>' +
         (oneop ? '<span class="m5">' + esc(t('oneop')) + '</span>' : '') + '</button>';
     });
+    // 充足率: 期間の必要な人×時間のうち、配置（下書きを含む）で埋まっている割合
+    var fNeed = 0;
+    var fHave = 0;
+    dates.forEach(function (d) { var f = E.fill(St.requirementsFor(S, loc, d), locAssign(loc), d); fNeed += f.need; fHave += f.have; });
+    var fRate = fNeed ? Math.round(fHave / fNeed * 1000) / 10 : 100;
     html += '<section class="card"><h2 class="h2"><span class="step">3</span>' + esc(t('mkShort')) + '</h2>' +
+      '<p class="big">' + esc(t('fillRate', fRate)) + '</p><p class="muted small">' + esc(t('fillRateNote', Math.round(fHave / 4), Math.round(fNeed / 4))) + '</p>' +
       (shortDays ? '<p class="warn">' + esc(t('mkShortDays', shortDays, dates.length)) + '</p>' : '<p class="ok-line">' + esc(t('mkNoShort')) + '</p>') +
       '<div class="cal">' + grid + '</div><p class="legend small">' + esc(t('mkShortLegend')) + '</p></section>';
 

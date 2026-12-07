@@ -172,6 +172,16 @@
     });
     return out;
   }
+  /*
+   * 充足: その日の必要な人×時間のうち、配置で埋まっている分（15分単位。必要数を超える配置は数えない）
+   * 返り値: { need, have }（単位は15分の枠×人）
+   */
+  function fill(requirements, assignments, date) {
+    var need = 0;
+    var have = 0;
+    coverage(requirements, assignments, date).forEach(function (s) { need += s.need; have += Math.min(s.have, s.need); });
+    return { need: need, have: have };
+  }
   function shortages(requirements, assignments, date) { return mergeDiff(coverage(requirements, assignments, date), +1); }
   function overages(requirements, assignments, date) { return mergeDiff(coverage(requirements, assignments, date), -1); }
 
@@ -634,6 +644,7 @@
     onDayAxis: onDayAxis,
     buildRequirements: buildRequirements,
     coverage: coverage,
+    fill: fill,
     shortages: shortages,
     overages: overages,
     bandShortage: bandShortage,
