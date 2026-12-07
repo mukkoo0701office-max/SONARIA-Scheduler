@@ -277,3 +277,39 @@ test('仮配置案: 本人の週の希望時間を上限にする（入れすぎ
   assert.ok(E.minutesFor(all, 'a', E.weekDates(D)) <= H(8) + H(8)); // 上限に達したら次の日は入れない
   assert.ok(all.filter((x) => x.userId === 'a').length <= 1);
 });
+
+test('勤務不可曜日: 毎週の設定と、個別日付の例外（例外が優先）', () => {
+  const prof = { ngDays: [2, 4, 0], dayExceptions: { '2026-12-15': 'ok', '2026-12-16': 'ng' } };
+  assert.equal(E.isNgDay(prof, '2026-12-08'), true); // 火
+  assert.equal(E.isNgDay(prof, '2026-12-15'), false); // 火だが例外で勤務可能
+  assert.equal(E.isNgDay(prof, '2026-12-14'), false); // 月
+  assert.equal(E.isNgDay(prof, '2026-12-16'), true); // 水だが例外で勤務不可
+  // 月をまたいでも曜日で効く
+  assert.equal(E.isNgDay(prof, '2027-01-05'), true); // 火
+  assert.equal(E.isNgDay(prof, '2027-01-03'), true); // 日
+  assert.equal(E.isNgDay(null, '2027-01-03'), false);
+});
+
+test('勤務不可曜日: 希望が入っていても勤務不可として判定し、仮配置案・固定シフトに入れない（希望のデータは残る）', () => {
+  const tue = '2026-12-08';
+  const av = { ['a|' + tue]: { status: 'available', ranges: [] } };
+  const ng = (uid, d) => E.isNgDay({ ngDays: [2] }, d);
+  assert.equal(E.availabilityFor(av, 'a', tue, H(9), H(14)), 'available');
+  assert.equal(E.availabilityFor(av, 'a', tue, H(9), H(14), ng), 'unavailable');
+  assert.equal(av['a|' + tue].status, 'available');
+  const users = [{ id: 'a', order: 0, homeLocationId: 's1' }];
+  const added = E.autoFill({ users, availability: av, assignments: [], ngFn: ng }, 's1', tue, [{ from: H(9), to: H(14), count: 1 }]);
+  assert.equal(added.length, 0);
+  const fx = E.expandFixed([{ userId: 'a', locationId: 's1', days: [2], from: H(9), to: H(14) }], [tue], av, [], ng);
+  assert.deepEqual(fx.skipped.map((x) => x.reason), ['unavailable']);
+});
+
+test('深夜帯（朝帯）22:00〜翌9:00: 翌日が勤務不可曜日なら、日跨ぎの勤務も勤務不可になる', () => {
+  const mon = '2026-12-07';
+  const av = { ['a|' + mon]: { status: 'available', ranges: [{ from: H(22), to: H(33) }] } };
+  assert.equal(E.availabilityFor(av, 'a', mon, H(22), H(33)), 'available');
+  // 翌日の 0:00〜9:00 にもかかるので、火曜が勤務不可なら勤務不可
+  assert.equal(E.availabilityFor(av, 'a', mon, H(22), H(33), (u, d) => E.isNgDay({ ngDays: [2] }, d)), 'unavailable');
+  // 翌朝 5:00〜9:00 は前日の希望で覆われる
+  assert.equal(E.availabilityFor(av, 'a', E.addDays(mon, 1), H(5), H(9)), 'available');
+});
