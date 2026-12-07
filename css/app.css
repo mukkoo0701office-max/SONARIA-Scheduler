@@ -488,3 +488,8 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .cmd-link { justify-self: start; display: inline-flex; gap: 6px; }
 .all-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .all-row .li-name { flex: 1; min-width: 160px; }
+.rate-pair { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.rate-pair > span:not(.rate-arrow) { display: grid; }
+.rate-arrow { font-size: 22px; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; }
+.metrics th, .metrics td { white-space: nowrap; }
