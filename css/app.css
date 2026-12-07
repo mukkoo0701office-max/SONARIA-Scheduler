@@ -391,3 +391,75 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .wk-band td .bs { display: block; font-size: 11px; }
 .ng-band .ng-full { display: none; }
 @media (min-width: 640px) { .ng-band .ng-full { display: inline; } .ng-band .ng-mini { display: none; } }
+
+/* ---------- アイコン付きメニュー（アイコンが上・文字が下） ---------- */
+.ico { width: 22px; height: 22px; flex: none; vertical-align: -5px; }
+.nav-wrap { position: sticky; top: 0; z-index: 20; background: var(--bg); padding-bottom: 6px; display: grid; gap: 6px; }
+.icon-nav { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 2px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius-card); padding: 4px; box-shadow: 0 2px 8px rgba(24,43,69,.06); }
+.inav { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; padding: 6px 2px 4px; border: 0; border-radius: 12px; background: transparent; color: var(--navy); cursor: pointer; font-weight: 700; }
+.inav .ico { width: 24px; height: 24px; }
+.inav-label { font-size: 12px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.inav.on { background: var(--navy); color: #fff; }
+.inav.on::after { content: ""; position: absolute; left: 30%; right: 30%; bottom: 2px; height: 3px; border-radius: 3px; background: var(--gold); }
+.inav:hover:not(.on) { background: var(--subtle); }
+.inav-badge { position: absolute; top: 4px; right: calc(50% - 22px); margin: 0; }
+@media (min-width: 720px) { .inav-label { font-size: 13px; } }
+
+/* 「その他」から縦に開くメニュー */
+.more-menu { background: #fff; border: 1px solid var(--line); border-radius: var(--radius-card); padding: 6px; box-shadow: 0 10px 28px rgba(24,43,69,.16); display: grid; gap: 2px; max-height: 70vh; overflow-y: auto; }
+.more-group { margin: 6px 10px 2px; font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
+.more-item { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--navy); font-weight: 700; text-align: left; cursor: pointer; }
+.more-item:hover { background: var(--subtle); }
+.more-item.on { background: var(--navy); color: #fff; }
+@media (min-width: 720px) { .more-menu { grid-template-columns: repeat(2, 1fr); } .more-group { grid-column: 1 / -1; } }
+
+/* 店舗の切り替え（メニューの下） */
+.store-switch { display: flex; align-items: center; gap: 8px; color: var(--navy); padding: 0 4px; }
+.store-switch .sel { flex: 1; max-width: 360px; }
+.sub-seg { margin-top: -2px; }
+.sub-seg .chip { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+/* スタッフ: 店舗 → クルー */
+.store-cards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-top: 8px; }
+.store-card { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); text-align: left; cursor: pointer; }
+.store-card:hover { border-color: var(--navy); }
+.store-card > .ico:first-child { color: var(--navy); }
+.sc-main { flex: 1; display: grid; min-width: 0; }
+.sc-badges { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.ico-right { color: var(--muted); transform: rotate(-90deg); transition: transform .15s; }
+.ico-right.rot { transform: rotate(0deg); }
+.warn-card { border-color: var(--over); background: var(--over-bg); }
+.crew-list { margin-top: 8px; }
+.crew-row { border-bottom: 1px solid var(--line); list-style: none; }
+.crew-head { width: 100%; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 4px; border: 0; background: transparent; text-align: left; cursor: pointer; color: var(--ink); }
+.crew-name { flex: 1; display: grid; min-width: 0; }
+.crew-row.open { background: #FCFBF8; }
+.crew-body { padding: 4px 8px 12px; display: grid; gap: 6px; }
+
+/* 提出期限の帯（クルーの希望画面の上・提出・連絡） */
+.deadline-bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--navy); color: #fff; border-left: 4px solid var(--gold); }
+.deadline-bar .dl-icon { font-size: 20px; }
+.deadline-bar .dl-main { flex: 1; display: grid; }
+.deadline-bar .small { color: #E6E9EF; }
+.deadline-bar.is-closed { background: var(--short-bg); color: var(--short); border-left-color: var(--short); }
+.deadline-bar.is-closed .small { color: var(--ink); }
+.deadline-bar .btn { min-height: 38px; }
+.sub-summary { display: grid; gap: 8px; margin: 8px 0; }
+.cooldown { margin: 8px 0; padding: 6px 10px; border-radius: 10px; background: var(--over-bg); color: var(--over); font-weight: 700; }
+
+/* 日時の選択（カレンダー＋時刻ホイール） */
+.dtp { display: grid; gap: 6px; margin: 6px 0; }
+.inp-date { width: auto; min-height: 44px; }
+.wheels { display: flex; align-items: center; gap: 6px; }
+.wheel { position: relative; height: 144px; width: 72px; overflow-y: auto; scroll-snap-type: y mandatory; border: 1px solid var(--control); border-radius: 12px; background: #fff; scrollbar-width: none; }
+.wheel::-webkit-scrollbar { display: none; }
+.wheel::before { content: ""; position: sticky; display: block; top: 54px; height: 36px; margin-bottom: -36px; border-top: 2px solid var(--gold); border-bottom: 2px solid var(--gold); pointer-events: none; }
+.wheel-pad { height: 54px; }
+.wi { display: block; width: 100%; height: 36px; border: 0; background: transparent; color: var(--muted); font-size: 18px; font-variant-numeric: tabular-nums; scroll-snap-align: center; cursor: pointer; }
+.wi.on { color: var(--navy); font-weight: 700; font-size: 20px; }
+.wheel.is-off { opacity: .45; pointer-events: none; }
+.wheel-colon { font-size: 22px; font-weight: 700; color: var(--navy); }
+.dtp-preview { margin: 0; font-weight: 700; color: var(--navy); }
+.apply-bar { position: sticky; bottom: 0; z-index: 15; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: #fff; border: 1px solid var(--over); border-radius: var(--radius-card); box-shadow: 0 -4px 16px rgba(24,43,69,.12); }
+.deadline-bar { flex-wrap: wrap; }
+.deadline-bar .btn { margin-left: auto; }

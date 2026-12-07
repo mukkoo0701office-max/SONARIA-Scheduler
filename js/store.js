@@ -1,22 +1,27 @@
 /*
- * データの保存（試作版はブラウザの localStorage）とテストデータの作成
- * 仮: 本番では Supabase（Postgres）に置き換える。画面からはこのファイルの関数だけを使う
+ * データの保存（試作版はブラウザの localStorage）・テストデータ・以前のデータの引き継ぎ
+ * 仮: 本番では Supabase（Postgres＋Edge Functions）に置き換える。画面からはこのファイルの関数だけを使う
  *
- * テスター: 「テスター1」〜「テスター100」（従業員）。管理者アカウントは別に用意する
- * 店舗・時間帯はすき家型（24時間営業）を想定した初期値（docs/SHIFT_STAMP_AND_VIEWS_SPEC.md）
+ * このファイルは「サーバー側」の代わりも兼ねる:
+ *   - 保存の直前に、保存先の最新データ（別の画面・端末の操作を含む）を読み直して検証する（commit / send）
+ *   - 通知のクールタイムは、保存済みの送信履歴（notifyLog）で判定する → 画面を開き直しても、別の画面からでも有効
+ *   TODO: 本番は Edge Function で同じ検証を行い、(種類・店舗・案件・対象者・時間枠) の一意制約で二重送信を防ぐ
+ *
+ * テストデータ: 蒲田ブロック10店舗 × クルー5名（架空）＋ GM テスター1名 ＋ AM テスター1名 ＝ 52アカウント
+ *   すべて isTester: true。本番環境（window.SONARIA_ENV === 'production'）では作らない
  */
 (function () {
   'use strict';
   var E = window.SchedEngine;
-  var KEY = 'sonaria-scheduler:v4';
-  var OLD_KEY = 'sonaria-scheduler:v3'; // 以前の保存先。見つかればデータを引き継いで移す
-  var VERSION = 4;
+  var KEY = 'sonaria-scheduler:v5';
+  var OLD_KEYS = ['sonaria-scheduler:v4', 'sonaria-scheduler:v3']; // 以前の保存先。見つかれば引き継ぐ（消さない）
+  var VERSION = 5;
   var memory = null; // localStorage が使えないときの退避先
+  var nowOverride = null; // テスト用の「現在時刻」（保存しない）
 
-  function todayTokyo() {
-    // 店舗のタイムゾーン（試作版は Asia/Tokyo 固定）で今日を決める
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).slice(0, 10);
-  }
+  function now() { return nowOverride != null ? nowOverride : Date.now(); }
+  function todayTokyo() { return E.jstParts(now()).date; }
+  function nowIso() { return new Date(now()).toISOString(); }
   function shiftMonth(ym, n) {
     var y = Number(ym.slice(0, 4));
     var m = Number(ym.slice(5, 7)) - 1 + n;
@@ -25,6 +30,7 @@
     return y + '-' + (m < 9 ? '0' : '') + (m + 1);
   }
   function clone(x) { return JSON.parse(JSON.stringify(x)); }
+  function pad3(n) { return ('00' + n).slice(-3); }
 
   // 再現できる乱数（同じテストデータになるように）
   function rng(seed) {
@@ -36,6 +42,9 @@
     };
   }
   function h(x) { return Math.round(x * 60); }
+
+  // 本番環境かどうか。本番ではテストデータを作らない・消さない
+  function isTestEnv() { return (window.SONARIA_ENV || 'test') !== 'production'; }
 
   /*
    * スタンプの色（背景・文字の組。文字は背景に対して 4.5:1 以上）
@@ -58,7 +67,6 @@
    *   朝帯 5:00〜9:00／昼帯 9:00〜14:00／午後帯 14:00〜18:00／夜帯 18:00〜22:00／深夜帯（朝帯）22:00〜翌9:00
    * 深夜帯（朝帯）は1つのスタンプで、開始日を基準に 1320〜1980 分で持つ（日付跨ぎ）
    * 「全時間帯」0:00〜翌0:00 は「この日はいつでも勤務できる」という希望で、24時間勤務の意味ではない（ALL_RANGE）
-   * ID は以前のデータと揃えている（morning=9〜14、daytime=14〜18 は時間が同じなので名前だけ変えた）
    */
   var STAMPS = [
     { id: 'early', name: { ja: '朝帯', en: 'Early' }, short: { ja: '朝', en: 'E' }, from: h(5), to: h(9), color: 'amber', enabled: true },
@@ -70,16 +78,46 @@
   var ALL_RANGE = { from: 0, to: h(24) };
 
   /*
-   * 店舗マスター: 蒲田ブロックの店舗候補（正式な所属は未確認 → blockStatus: 'candidate'）
-   * 管理者（GM）が所属の確認・確定・変更、追加・名称変更・無効化をする
+   * 店舗マスター: 蒲田ブロックの初期店舗候補（2026-12 改訂版）
+   * 正式な社内所属は未確認 → blockStatus: 'candidate'。GM が後から確定・修正する
+   * ID は以前のデータと揃えている（同じ店舗は同じ ID）。新しい店舗は s11〜
    */
-  var STORE_NAMES = ['サンライズ蒲田店', '環八蒲田四丁目店', '京急蒲田駅前店', '梅屋敷駅東店', '糀谷店', '大田南六郷店', '大森町駅前店', '大田東邦医大通店', '環八穴守稲荷店', '環七平和島店'];
-  function makeLocation(i, name) {
-    // 希望の募集単位: 初期は月ごと（2店目は2週、3店目は週。違いを試せるように）
-    return { id: 's' + (i + 1), name: { ja: name, en: name }, tz: 'Asia/Tokyo', window: clone(ALL_RANGE), block: '蒲田', blockStatus: 'candidate', active: true,
-      wishUnit: i === 1 ? '2week' : i === 2 ? 'week' : 'month', leadDays: i === 1 ? 5 : i === 2 ? 3 : 10 };
+  var STORE_DEFS = [
+    { id: 's11', name: 'すき家 鵜の木駅前店' },
+    { id: 's12', name: 'すき家 大田久が原店' },
+    { id: 's3', name: 'すき家 京急蒲田駅前店' },
+    { id: 's1', name: 'すき家 サンライズ蒲田店' },
+    { id: 's2', name: 'すき家 環八蒲田四丁目店' },
+    { id: 's9', name: 'すき家 環八穴守稲荷店' },
+    { id: 's5', name: 'すき家 糀谷店' },
+    { id: 's13', name: 'すき家 池上通り中央店' },
+    { id: 's6', name: 'すき家 大田南六郷店' },
+    { id: 's14', name: 'すき家 大鳥居店' }
+  ];
+  // 改訂前（v4）の候補で、改訂版に無い店舗。データとの関連があるため削除せず「無効（候補から外した）」にする
+  var REMOVED_V4 = ['s4', 's7', 's8', 's10'];
+  // v3 → v4 の引き継ぎで使った店舗名（改訂前）
+  var V4_STORE_NAMES = ['サンライズ蒲田店', '環八蒲田四丁目店', '京急蒲田駅前店', '梅屋敷駅東店', '糀谷店', '大田南六郷店', '大森町駅前店', '大田東邦医大通店', '環八穴守稲荷店', '環七平和島店'];
+
+  /*
+   * 店舗の設定
+   *   wishUnit: 希望を集める単位（week / 2week / month）
+   *   leadDays・deadlineMin: 締切 = 期間の開始の leadDays 日前の deadlineMin 分（1440 = 24:00）
+   *   publishLead・publishMin: シフト確定予定 = 期間の開始の publishLead 日前の publishMin 分
+   * 初期値: 3店目（京急蒲田駅前店）は週ごと・締切7日前（締切後〜開始前の期間ができ「期限超過」を試せる）、
+   *         4店目（サンライズ蒲田店）は2週ごと・締切18:00、ほかは月ごと・10日前の24:00
+   */
+  function makeLocation(def, i) {
+    return {
+      id: def.id, name: { ja: def.name, en: def.name }, tz: 'Asia/Tokyo', window: clone(ALL_RANGE),
+      block: '蒲田', blockStatus: 'candidate', active: true,
+      wishUnit: i === 2 ? 'week' : i === 3 ? '2week' : 'month',
+      leadDays: i === 2 ? 7 : i === 3 ? 5 : 10,
+      deadlineMin: i === 3 ? h(18) : h(24),
+      publishLead: i === 2 ? 2 : 3, publishMin: h(18)
+    };
   }
-  var LOCATIONS = STORE_NAMES.map(function (n, i) { return makeLocation(i, n); });
+  function makeLocations() { return STORE_DEFS.map(makeLocation); }
 
   // 役職マスター: 管理職は GM・AM の2種類だけ。通常スタッフはクルー
   var ROLES = [
@@ -88,6 +126,12 @@
   ];
   // AM ができること（GM が設定で変えられる）。GM はすべてできる
   var AM_PERMS = { templates: true, overrides: true, periodUnit: true, publish: true, fixedApprove: true, staffHome: false };
+
+  /*
+   * 通知のクールタイム（初期値。GM が設定で変えられる）
+   *   remind: 未提出者への催促 24時間 / help: ヘルプ募集 3時間 / publish: シフト確定通知 同じ確定版につき1回 / broadcast: その他の一斉通知 1時間
+   */
+  var COOLDOWNS = { remind: 24, help: 3, publish: null, broadcast: 1 };
 
   // 雛形: 曜日（0=日〜6=土）ごとの、帯の人数＋細かい時間帯の追加人数
   function makeDays(weekdayCfg, weekendCfg) {
@@ -102,72 +146,74 @@
       { bands: { early: 1, morning: 2, daytime: 3, evening: 3, overnight: 2 }, extra: [{ from: h(11), to: h(14), count: 1 }, { from: h(18), to: h(21), count: 1 }] }
     )
   };
+  // テストのクルーは1店舗5名なので、雛形も5名で回る人数にする（深夜は1名、ピークの上乗せなし）
+  var TEST_STORE_DAYS = makeDays(
+    { bands: { early: 1, morning: 1, daytime: 1, evening: 2, overnight: 1 }, extra: [] },
+    { bands: { early: 1, morning: 2, daytime: 1, evening: 2, overnight: 1 }, extra: [] }
+  );
 
-  // 働き方のタイプ（テストデータ用）。押すスタンプの組み合わせ
-  var TYPES = {
-    early: [['early'], ['early', 'morning']],
-    morning: [['morning']],
-    dayfull: [['morning', 'daytime']],
-    afternoon: [['daytime', 'evening']],
-    evening: [['evening'], ['daytime', 'evening']],
-    night: [['overnight'], ['evening', 'overnight']],
-    all: [['all']]
-  };
-
-  // マイスタンプ（本人用・2枠）の初期値。テスターが個人設定で書き換えられる
-  var PERSONAL_DEFAULTS = [
-    { name: '授業後', from: h(17), to: h(22), pref: false },
-    { name: '土日', from: h(9), to: h(18), pref: false },
-    { name: '短時間', from: h(10), to: h(14), pref: false }
-  ];
   var PERSONAL_SLOTS = 3;
 
   /*
-   * テスター1〜100 を3店舗に均等（34・33・33人）かつランダムに割り振る
-   * 2割ほどは、ほかの1店舗にも応援に入れる
+   * テスターの希望パターン（50人が同じ希望にならないよう混ぜる）
+   *   bands: よく押すスタンプ / ngDays: 勤務不可曜日 / status: 提出状況 / exception: 個別日付の例外あり
    */
-  function buildUsers(rand) {
-    var ids = [];
-    for (var i = 1; i <= 100; i++) ids.push(i);
-    for (var k = ids.length - 1; k > 0; k--) { var j = Math.floor(rand() * (k + 1)); var tmp = ids[k]; ids[k] = ids[j]; ids[j] = tmp; }
-    var homeOf = {};
-    ids.forEach(function (n, idx) { homeOf[n] = LOCATIONS[idx % LOCATIONS.length].id; });
+  var PATTERNS = [
+    { key: 'early', label: '朝帯中心', bands: ['early'] },
+    { key: 'morning', label: '昼帯中心', bands: ['morning'] },
+    { key: 'afternoon', label: '午後帯中心', bands: ['daytime'] },
+    { key: 'evening', label: '夜帯中心', bands: ['evening'] },
+    { key: 'overnight', label: '深夜帯（朝帯）中心', bands: ['overnight'] },
+    { key: 'all', label: '全時間帯希望', bands: ['all'] },
+    { key: 'specificDays', label: '特定曜日のみ勤務可能（月・水・金）', bands: ['morning', 'daytime'], ngDays: [0, 2, 4, 6], prefDays: [1, 3, 5] },
+    { key: 'noWeekend', label: '土日勤務不可', bands: ['morning', 'daytime'], ngDays: [0, 6] },
+    { key: 'noWeekday', label: '平日勤務不可', bands: ['morning', 'daytime', 'evening'], ngDays: [1, 2, 3, 4, 5] },
+    { key: 'exception', label: '個別日付の例外設定あり（火曜不可・一部の日だけ可）', bands: ['evening'], ngDays: [2], exception: true },
+    { key: 'unsubmitted', label: '希望未提出', bands: ['daytime', 'evening'], status: 'unsubmitted' },
+    { key: 'submitted', label: '提出済み', bands: ['morning', 'evening'] },
+    { key: 'late', label: '期限超過（締切までに未提出）', bands: ['evening'], status: 'late' }
+  ];
+  // 架空の氏名（実在の従業員情報は使わない）
+  var SURNAMES = ['青木', '石田', '上野', '江口', '大野', '加藤', '木村', '工藤', '小池', '斉藤', '佐野', '清水', '杉山', '高田', '千葉', '土屋', '中川', '西村', '野口', '橋本', '平野', '藤井', '松本', '宮田', '森'];
+  var GIVEN = ['陽菜', '蓮', '結衣', '湊', '美咲', '颯太', '葵', '大和', '凛', '悠真', '咲', '陸', '芽衣', '樹', '彩', '翔', '真央', '健', '七海', '拓海', '花', '優斗', '楓', '亮', '詩織', '駿', '菜々', '航', '紗希', '誠'];
+
+  /*
+   * テスター 52 名を作る（クルー50名 ＋ GM・AM テスター）
+   * クルーは各店舗5名。2割ほどはほかの1店舗にも応援に入れる
+   */
+  function buildTesters(rand, locations) {
     var users = [];
-    for (var n = 1; n <= 100; n++) {
-      var home = homeOf[n];
+    for (var i = 0; i < 50; i++) {
+      var loc = locations[Math.floor(i / 5)];
       var support = [];
       if (rand() < 0.2) {
-        var others = LOCATIONS.filter(function (l) { return l.id !== home; });
+        var others = locations.filter(function (l) { return l.id !== loc.id; });
         support.push(others[Math.floor(rand() * others.length)].id);
       }
+      var pat = PATTERNS[i % PATTERNS.length];
       users.push({
-        id: 't' + ('00' + n).slice(-3),
-        order: n,
-        name: 'テスター' + n,
-        email: 'tester' + n + '@example.com',
+        id: 'c' + pad3(i + 1),
+        testerId: 'T' + pad3(i + 1),
+        order: i + 1,
+        name: SURNAMES[i % SURNAMES.length] + ' ' + GIVEN[(i * 7) % GIVEN.length],
+        email: 'crew' + pad3(i + 1) + '@example.test', // 架空のメールアドレス（実在の利用者には送らない）
         role: 'employee',
-        homeLocationId: home,
+        homeLocationId: loc.id,
         supportLocationIds: support,
-        position: n % 2 ? 'hall' : 'kitchen',
-        lang: 'ja'
+        position: i % 2 ? 'hall' : 'kitchen',
+        lang: 'ja',
+        isTester: true,
+        pattern: pat.key
       });
     }
-    return users;
-  }
-  var ADMINS = [
     // title: 役職マスターの GM / AM。role は画面の権限（corp=全店、store=担当店舗だけ）
-    { id: 'a_corp', order: 0, name: 'GM', title: 'GM', role: 'corp', locationIds: LOCATIONS.map(function (l) { return l.id; }) },
-    { id: 'a_am1', order: 0, name: 'AM（蒲田駅周辺）', title: 'AM', role: 'store', locationIds: ['s1', 's2', 's3', 's4', 's5'] },
-    { id: 'a_am2', order: 0, name: 'AM（大森・六郷）', title: 'AM', role: 'store', locationIds: ['s6', 's7', 's8', 's9', 's10'] }
-  ];
-
-  function typeOf(user, rand) {
-    var r = rand();
-    return r < 0.12 ? 'early' : r < 0.3 ? 'night' : r < 0.44 ? 'morning' : r < 0.58 ? 'dayfull' : r < 0.72 ? 'afternoon' : r < 0.93 ? 'evening' : 'all';
+    users.push({ id: 'a_corp', testerId: 'T-GM', order: 0, name: '高橋 誠', email: 'gm@example.test', title: 'GM', role: 'corp', locationIds: locations.map(function (l) { return l.id; }), isTester: true });
+    users.push({ id: 'a_am1', testerId: 'T-AM', order: 0, name: '渡辺 彩花', email: 'am@example.test', title: 'AM', role: 'store', locationIds: locations.slice(0, 5).map(function (l) { return l.id; }), isTester: true });
+    return users;
   }
 
   // スタンプ ID の並びから、希望の時間帯を作る
-  function stampRanges(state, ids, locationId) {
+  function stampRanges(state, ids) {
     var list = [];
     ids.forEach(function (id) {
       if (id === 'all') { list.push(clone(allRange(state))); return; }
@@ -208,11 +254,37 @@
       return u.role === 'employee' && (u.homeLocationId === locationId || u.supportLocationIds.indexOf(locationId) >= 0);
     });
   }
-  // 店舗のいま受付中の募集期間
+
+  // ---------- 期限（日時） ----------
+  // 期間の締切（ISO・日本時間）。期間ごとの変更・延長があればそれを使う
+  function deadlineOf(state, locationId, p) {
+    var ov = (state.periodDeadlines || {})[locationId + '|' + p.id];
+    if (ov) return ov;
+    var l = locationById(state, locationId);
+    return E.periodDeadlineAt(p, l.leadDays, l.deadlineMin == null ? h(24) : l.deadlineMin);
+  }
+  // シフト確定予定（ISO）
+  function publishPlanOf(state, locationId, p) {
+    var ov = (state.publishPlans || {})[locationId + '|' + p.id];
+    if (ov) return ov;
+    var l = locationById(state, locationId);
+    return E.jstAt(E.addDays(p.start, -(l.publishLead == null ? 3 : l.publishLead)), l.publishMin == null ? h(18) : l.publishMin);
+  }
+  // 店舗のいま受付中の募集期間（締切の時刻を過ぎていない、いちばん近い期間）
   function openPeriod(state, locationId) {
     var l = locationById(state, locationId);
-    return E.openPeriod(l.wishUnit, l.leadDays, state.today);
+    return E.openPeriodAt(l.wishUnit, now(), function (p) { return deadlineOf(state, locationId, p); });
   }
+  function isClosed(state, locationId, p) { return E.isPast(deadlineOf(state, locationId, p), now()); }
+  // 期限後の提出を管理者が許可しているか（全員 or 対象者）
+  function lateAllowed(state, locationId, p, userId) {
+    var la = (state.lateAllow || {})[locationId + '|' + p.id];
+    return !!la && (la.all || (la.uids || []).indexOf(userId) >= 0);
+  }
+  function canSubmit(state, user, p) {
+    return !isClosed(state, user.homeLocationId, p) || lateAllowed(state, user.homeLocationId, p, user.id);
+  }
+
   // 仮配置案の週の上限: 本人の「希望時間（週）」（休憩を含む勤務枠で数えるため1割ほど余裕を持たせる）
   function capFor(state) {
     return function (u) {
@@ -230,7 +302,6 @@
     }
     return null;
   }
-  function deadlineOf(state, locationId, p) { return E.periodDeadline(p, locationById(state, locationId).leadDays); }
   /*
    * 期間 p の提出記録。同じ期間の記録が無くても、募集単位を変える前に出した
    * 「p をすべて含む期間」（例: 月で提出済み → その月の中の週）の記録があれば提出済みとみなす
@@ -243,168 +314,240 @@
     Object.keys(state.submissions).forEach(function (k) {
       if (found || k.indexOf(prefix) !== 0) return;
       var id = k.slice(prefix.length);
-      var unit = id.split(':')[0];
-      var q = E.periodOf(unit, id.split(':')[1]);
+      var q = E.periodOf(id.split(':')[0], id.split(':')[1]);
       var rec = state.submissions[k];
       if (q.start <= p.start && q.end >= p.end && rec.submittedAt) found = rec;
     });
     return found;
   }
+  // 提出の状態: submitted / late（締切を過ぎて未提出） / unsubmitted
+  function submissionStatus(state, user, p) {
+    var s = submissionFor(state, user.id, p);
+    if (s && s.submittedAt) return 'submitted';
+    return isClosed(state, user.homeLocationId, p) ? 'late' : 'unsubmitted';
+  }
 
-  function seed() {
-    var today = todayTokyo();
-    var cur = today.slice(0, 7);
+  // ---------- 通知（クールタイムを保存側で判定） ----------
+  function cooldownMs(state, type) {
+    var cd = (state.settings.cooldowns || COOLDOWNS)[type];
+    if (type === 'publish') return Infinity; // 同じ確定版には1回だけ
+    return (cd == null ? COOLDOWNS[type] || 1 : cd) * 3600000;
+  }
+  function uniq(list) { return list.filter(function (x, i) { return list.indexOf(x) === i; }); }
+  // 送る前の確認（画面のボタンの状態・次回送信可能時刻の表示に使う）
+  function cooldownStatus(state, req) {
+    var r = E.splitByCooldown(state.notifyLog || [], { type: req.type, loc: req.loc, caseKey: req.caseKey, version: req.version }, uniq(req.to || []), cooldownMs(state, req.type), now());
+    var next = r.blocked.map(function (b) { return b.nextAt; }).filter(function (x) { return x != null; });
+    r.nextAt = next.length ? Math.min.apply(null, next) : null;
+    return r;
+  }
+
+  // ---------- テストデータ ----------
+  /*
+   * 期間の提出記録を、パターンに合わせて作る
+   *   受付中より前の期間: 提出済み（late パターンは「締切後〜開始前の期間」を未提出のまま＝期限超過）
+   *   受付中の期間: unsubmitted パターン以外は提出済み
+   */
+  function seedSubmissions(state, u, pat) {
+    var open = openPeriod(state, u.homeLocationId);
+    var p = E.periodOf(open.unit, state.currentMonth + '-01');
+    for (var guard = 0; guard < 14 && p.start <= open.start; guard++) {
+      var dl = deadlineOf(state, u.homeLocationId, p);
+      var closedNotStarted = p.start > state.today && p.start < open.start;
+      var skip = (p.id === open.id && pat.status === 'unsubmitted') || (pat.status === 'late' && (closedNotStarted || p.id === open.id));
+      if (!skip) state.submissions[u.id + '|' + p.id] = { submittedAt: new Date(Math.min(E.jstMs(dl) - 3600000 * 30, now() - 3600000)).toISOString() };
+      p = E.shiftPeriod(p, 1);
+    }
+  }
+
+  function seedTesters(state, rand) {
+    var cur = state.currentMonth;
     var next = shiftMonth(cur, 1);
-    var rand = rng(20261207);
-    var users = buildUsers(rand);
-    users.forEach(function (u) { u._type = typeOf(u, rand); });
-    var state = {
-      version: VERSION,
-      rev: 1,
-      today: today,
-      currentMonth: cur,
-      locations: clone(LOCATIONS),
-      users: users.concat(ADMINS),
-      availability: {},
-      submissions: {},
-      profiles: {},
-      templates: { hq: clone(HQ_TEMPLATE) },
-      overrides: [],
-      personalStamps: {},
-      assignments: [],
-      requests: [],
-      messages: [],
-      helpRequests: [],
-      fixedPatterns: [],
-      audit: [],
-      nextId: 1,
-      settings: { step: 30, stamps: clone(STAMPS), stampsVersion: 2, allColor: 'lime', personalColor: 'pink', allRange: clone(ALL_RANGE), roles: clone(ROLES), amPerms: clone(AM_PERMS) }
-    };
-    // 店舗の雛形は本部の雛形を複製して、差分だけ変えた状態にしておく
-    state.locations.forEach(function (l, i) {
-      state.templates[l.id] = { copiedFrom: 'hq', days: clone(HQ_TEMPLATE.days) };
-      // 小さめの店舗（4店目以降の偶数番）は夜・深夜を1人少なく
-      if (i >= 3 && i % 2 === 1) for (var w = 0; w < 7; w++) { state.templates[l.id].days[w].bands.evening = 2; state.templates[l.id].days[w].bands.overnight = 1; state.templates[l.id].days[w].extra = []; }
-    });
-    // ワンオペの例外（テスト用）: 1店目・2店目の深夜 2:00〜5:00 を来月の最初の水曜だけワンオペに
-    var wed = next + '-01';
-    while (E.weekday(wed) !== 3) wed = E.addDays(wed, 1);
-    state.overrides.push({ id: 'ov1', locationId: 's1', date: wed, from: h(2), to: h(5), count: 1, kind: 'oneop' });
-    state.overrides.push({ id: 'ov2', locationId: 's2', date: wed, from: h(2), to: h(5), count: 1, kind: 'oneop' });
-
-    users.forEach(function (u) {
-      state.personalStamps[u.id] = clone(PERSONAL_DEFAULTS);
-      // helpPref: ヘルプ（他店舗）を ok=受ける / limited=月 helpMax 回まで / no=受けない（本人が個人設定で決める）
-      var hr = rand();
-      // ngDays: 毎週の勤務不可曜日（3割ほどが1〜2曜日を設定）
-      var ng = [];
-      if (rand() < 0.3) { ng.push(Math.floor(rand() * 7)); if (rand() < 0.4) ng.push(Math.floor(rand() * 7)); }
-      state.profiles[u.id] = Object.assign(defaultProfile(), {
-        monthDays: 12 + Math.floor(rand() * 8), monthHours: 60 + Math.floor(rand() * 40), weekDays: 3 + Math.floor(rand() * 3), weekHours: 15 + Math.floor(rand() * 15),
-        helpPref: hr < 0.12 ? 'no' : hr < 0.24 ? 'limited' : 'ok', helpMax: hr >= 0.12 && hr < 0.24 ? 2 : null, fixedRequest: null,
-        ngDays: ng.filter(function (x, i) { return ng.indexOf(x) === i; })
-      });
-    });
-
-    // 希望: 今月と来月の全日（未提出の人は、受付中の期間から先を空ける）
-    var dates = E.monthDates(cur).concat(E.monthDates(next));
-    var skip = {};
-    while (Object.keys(skip).length < 15) skip[users[Math.floor(rand() * users.length)].id] = true;
-    users.forEach(function (u) {
-      var choices = TYPES[u._type];
-      var ids = choices[Math.floor(rand() * choices.length)];
+    var locs = activeLocations(state);
+    var users = buildTesters(rand, locs);
+    var crews = users.filter(function (u) { return u.role === 'employee'; });
+    state.users = state.users.concat(users);
+    crews.forEach(function (u) {
+      var pat = PATTERNS.filter(function (x) { return x.key === u.pattern; })[0];
       var open = openPeriod(state, u.homeLocationId);
-      dates.forEach(function (d) {
+      var prof = defaultProfile();
+      prof.ngDays = (pat.ngDays || []).slice();
+      prof.prefDays = (pat.prefDays || [1, 2, 3, 4, 5, 6, 0]).slice();
+      prof.prefBands = pat.bands.slice();
+      prof.weekDays = 3 + Math.floor(rand() * 3);
+      prof.weekHours = 15 + Math.floor(rand() * 15);
+      prof.monthDays = prof.weekDays * 4;
+      prof.monthHours = prof.weekHours * 4;
+      var hr = rand();
+      prof.helpPref = hr < 0.12 ? 'no' : hr < 0.24 ? 'limited' : 'ok';
+      prof.helpMax = prof.helpPref === 'limited' ? 2 : null;
+      prof.fixedRequest = null;
+      // 使うスタンプ: よく押す帯と手入力・マイスタンプだけ出す（ほかの標準スタンプは非表示）
+      prof.hiddenStamps = STAMPS.map(function (s) { return s.id; }).concat(['all']).filter(function (id) { return pat.bands.indexOf(id) < 0; });
+      if (pat.exception) {
+        // 火曜は勤務不可だが、受付中の期間の最初の火曜だけ勤務可能。ほかに1日だけ勤務不可
+        var tue = open.start;
+        while (E.weekday(tue) !== 2) tue = E.addDays(tue, 1);
+        prof.dayExceptions[tue] = 'ok';
+        prof.dayExceptions[E.addDays(tue, 2)] = 'ng';
+      }
+      state.profiles[u.id] = prof;
+      // 個人用スタンプ（半分ほどの人が1〜2個）
+      var ps = [null, null, null];
+      if (rand() < 0.5) ps[0] = { name: '授業後', from: h(17), to: h(22), pref: false };
+      if (rand() < 0.3) ps[1] = { name: '短時間', from: h(10), to: h(14), pref: false };
+      state.personalStamps[u.id] = ps;
+      // 希望: 今月と来月（未提出の人は受付中の期間から先を空ける。勤務不可の日は入れない）
+      E.monthDates(cur).concat(E.monthDates(next)).forEach(function (d) {
+        if (pat.status === 'unsubmitted' && d >= open.start) return;
+        if (E.isNgDay(prof, d)) return;
         var r = rand();
-        if (skip[u.id] && d >= open.start) return;
-        // 勤務不可曜日の日は、希望を入れない（本人が入力できない日）
-        if (E.isNgDay(state.profiles[u.id], d)) return;
         var rec = null;
-        if (r < 0.14) rec = { status: 'unavailable', ranges: [] };
-        else if (r < 0.66) rec = { status: 'available', ranges: E.applyStamp([], stampRanges(state, ids, u.homeLocationId), false) };
+        if (r < 0.12) rec = { status: 'unavailable', ranges: [] };
+        else if (r < 0.7) rec = { status: 'available', ranges: E.applyStamp([], stampRanges(state, pat.bands), false) };
         if (rec) state.availability[u.id + '|' + d] = rec;
       });
-      // 提出: 受付中の期間より前は提出済み。受付中の期間は未提出の15名以外が提出済み
-      var p = E.periodOf(open.unit, cur + '-01');
-      for (var guard = 0; guard < 12 && p.start <= open.start; guard++) {
-        if (p.start < open.start || !skip[u.id]) state.submissions[u.id + '|' + p.id] = { submittedAt: E.addDays(deadlineOf(state, u.homeLocationId, p), -1) };
-        p = E.shiftPeriod(p, 1);
-      }
+      seedSubmissions(state, u, pat);
     });
-    // 固定シフトの例: 最初の3店舗で2名ずつ（承認済み）。1店目の1名は申請中
-    ['s1', 's2', 's3'].forEach(function (loc, li) {
-      var staff = users.filter(function (u) { return u.homeLocationId === loc; });
-      [[staff[0], [1, 3, 5], h(9), h(14)], [staff[1], [2, 4], h(17), h(22)]].forEach(function (x, k) {
-        state.fixedPatterns.push({ id: 'fx' + li + k, userId: x[0].id, locationId: loc, days: x[1], from: x[2], to: x[3] });
-      });
-    });
-    var req0 = users.filter(function (u) { return u.homeLocationId === 's1'; })[2];
-    state.profiles[req0.id].fixedRequest = { days: [6, 0], from: h(9), to: h(18), note: '土日は固定で入りたいです', status: 'pending', at: today };
-    users.forEach(function (u) { delete u._type; });
-
-    // ヘルプ要請の例: 京急蒲田駅前店（s3）が、受付中の期間の最初の土曜 18:00〜22:00 に1名を GM に要請
+    // 固定シフトの例: 1店目と2店目で1名ずつ（承認済み）。3店目の1名は申請中
+    var byLoc = function (i) { return crews.filter(function (u) { return u.homeLocationId === locs[i].id; }); };
+    state.fixedPatterns.push({ id: 'fx1', userId: byLoc(0)[1].id, locationId: locs[0].id, days: [1, 3, 5], from: h(9), to: h(14) });
+    state.fixedPatterns.push({ id: 'fx2', userId: byLoc(1)[3].id, locationId: locs[1].id, days: [2, 4], from: h(18), to: h(22) });
+    var req0 = byLoc(2)[0];
+    state.profiles[req0.id].fixedRequest = { days: [6, 0], from: h(9), to: h(14), note: '土日は固定で入りたいです', status: 'pending', at: nowIso() };
+    // ヘルプ要請の例: 京急蒲田駅前店が、受付中の期間の最初の土曜 18:00〜22:00 に1名（募集期限は2日前の15:30）
     var hp = openPeriod(state, 's3');
     var sat = hp.start;
     while (E.weekday(sat) !== 6) sat = E.addDays(sat, 1);
-    state.helpRequests.push({ id: 'help0', fromLoc: 's3', toGM: true, date: sat, from: h(18), to: h(22), count: 1, note: '夕方のピークに1名お願いします', status: 'open', createdBy: 'AM（蒲田駅周辺）', at: new Date().toISOString(), helpers: [] });
-
-    // 確定シフト: 受付中の期間より前の日（今月分）だけ、仮配置案で埋めて公開済みにする
+    state.helpRequests.push({ id: 'help0', fromLoc: 's3', toGM: true, date: sat, from: h(18), to: h(22), count: 1, note: '夕方のピークに1名お願いします', status: 'open', createdBy: '渡辺 彩花', at: nowIso(), deadlineAt: E.jstAt(E.addDays(sat, -2), h(15.5)), helpers: [], volunteers: [] });
+    // 確定シフト: 受付中の期間より前・今日より前の日を、固定シフト → 仮配置案の順に埋めて公開済みにする
+    var ng = ngFnFor(state);
     E.monthDates(cur).forEach(function (d) {
-      state.locations.forEach(function (loc) {
+      locs.forEach(function (loc) {
         if (d >= openPeriod(state, loc.id).start) return;
-        // 固定シフトを先に入れてから、残りを仮配置案で埋める
-        E.expandFixed(state.fixedPatterns.filter(function (p) { return p.locationId === loc.id; }), [d], state.availability, state.assignments, ngFnFor(state)).add.forEach(function (a) {
-          a.id = 'as' + state.nextId++;
-          a.status = 'published';
-          state.assignments.push(a);
+        E.expandFixed(state.fixedPatterns.filter(function (p) { return p.locationId === loc.id; }), [d], state.availability, state.assignments, ng).add.forEach(function (a) {
+          a.id = 'as' + state.nextId++; a.status = 'published'; state.assignments.push(a);
         });
-        var ctx = { users: usersForLocation(state, loc.id), availability: state.availability, assignments: state.assignments, ngFn: ngFnFor(state) };
+        var ctx = { users: usersForLocation(state, loc.id), availability: state.availability, assignments: state.assignments, ngFn: ng };
         E.autoFill(ctx, loc.id, d, requirementsFor(state, loc.id, d), { capFor: capFor(state) }).forEach(function (a) {
           // 欠員の表示を試せるよう、ごく一部は配置しないでおく（急な欠員の想定）
           if (rand() < 0.05) return;
-          a.id = 'as' + state.nextId++;
-          a.status = 'published';
-          state.assignments.push(a);
+          a.id = 'as' + state.nextId++; a.status = 'published'; state.assignments.push(a);
         });
       });
     });
+    // 店舗間の応援勤務の例: 2店目のクルーが1店目にヘルプで入る（今月の受付済みの日）
+    var helper = byLoc(1).filter(function (u) { return state.profiles[u.id].helpPref !== 'no'; })[0];
+    if (helper) {
+      var hd = E.addDays(state.today, -1);
+      var ha = { id: 'as' + state.nextId++, userId: helper.id, locationId: locs[0].id, date: hd, from: h(18), to: h(26), status: 'published', help: true, helpFrom: helper.homeLocationId, breaks: E.defaultBreaks(h(18), h(26)) };
+      if (!E.conflictsFor(state.assignments, ha).length) state.assignments.push(ha);
+    }
+    return state;
+  }
+
+  function baseState() {
+    var today = todayTokyo();
+    var locations = makeLocations();
+    var state = {
+      version: VERSION, rev: 1, today: today, currentMonth: today.slice(0, 7),
+      locations: locations, users: [],
+      availability: {}, submissions: {}, profiles: {}, templates: { hq: clone(HQ_TEMPLATE) },
+      overrides: [], personalStamps: {}, assignments: [], requests: [], messages: [], helpRequests: [], fixedPatterns: [],
+      notifyLog: [], periodDeadlines: {}, publishPlans: {}, lateAllow: {}, audit: [], nextId: 1,
+      settings: { step: 30, stamps: clone(STAMPS), stampsVersion: 3, allColor: 'lime', personalColor: 'pink', allRange: clone(ALL_RANGE), roles: clone(ROLES), amPerms: clone(AM_PERMS), cooldowns: clone(COOLDOWNS) }
+    };
+    locations.forEach(function (l) { state.templates[l.id] = { copiedFrom: 'hq', days: clone(TEST_STORE_DAYS) }; });
+    // ワンオペの例外（テスト用）: 1店目の来月最初の水曜 2:00〜5:00
+    var wed = shiftMonth(state.currentMonth, 1) + '-01';
+    while (E.weekday(wed) !== 3) wed = E.addDays(wed, 1);
+    state.overrides.push({ id: 'ov1', locationId: locations[0].id, date: wed, from: h(2), to: h(5), count: 1, kind: 'oneop' });
+    return state;
+  }
+  function seed() {
+    var state = baseState();
+    if (!isTestEnv()) return state; // 本番ではテスターを作らない
+    return seedTesters(state, rng(20261208));
+  }
+
+  // テストデータ（isTester のアカウントと、その人たちに結びつくデータ）だけを消す。本番の利用者・マスターは残す
+  function removeTesters(state) {
+    var ids = {};
+    state.users.forEach(function (u) { if (u.isTester) ids[u.id] = true; });
+    function keepKey(k) { return !ids[k.split('|')[0]]; }
+    state.users = state.users.filter(function (u) { return !u.isTester; });
+    ['availability', 'submissions'].forEach(function (f) { Object.keys(state[f]).forEach(function (k) { if (!keepKey(k)) delete state[f][k]; }); });
+    Object.keys(state.profiles).forEach(function (k) { if (ids[k]) delete state.profiles[k]; });
+    Object.keys(state.personalStamps).forEach(function (k) { if (ids[k]) delete state.personalStamps[k]; });
+    state.assignments = state.assignments.filter(function (a) { return !ids[a.userId]; });
+    state.fixedPatterns = state.fixedPatterns.filter(function (p) { return !ids[p.userId]; });
+    state.requests = state.requests.filter(function (r) { return !ids[r.userId]; });
+    state.messages = state.messages.filter(function (m) { m.to = m.to.filter(function (x) { return !ids[x]; }); return m.to.length; });
+    state.notifyLog = (state.notifyLog || []).filter(function (e) { return !ids[e.uid]; });
+    // テスターが作ったヘルプ要請・テスターだけで埋まったヘルプは消す
+    state.helpRequests = state.helpRequests.filter(function (r) { return !r.isTestData && r.id !== 'help0'; });
+    state.helpRequests.forEach(function (r) { r.helpers = (r.helpers || []).filter(function (x) { return !ids[x.uid]; }); r.volunteers = (r.volunteers || []).filter(function (x) { return !ids[x.uid]; }); });
     return state;
   }
 
   /*
-   * 以前の保存データ（version 3）を引き継ぐ。希望・確定シフト・提出・履歴などはそのまま残す
-   * - 時間帯マスター: 9〜14・14〜18 は名前だけ「昼帯」「午後帯」に、22〜翌9 は「深夜帯（朝帯）」に。「朝帯」5〜9 を追加
-   * - 店舗: 1〜3号店をサンライズ蒲田店・環八蒲田四丁目店・京急蒲田駅前店に改名し、残り7店舗を追加（スタッフは移さない）
-   * - 店長 → AM（担当店舗はそのまま）。4店目以降は新しい AM が担当
-   * - マイスタンプは3枠に、個人設定（スタンプの表示・勤務不可曜日・例外日）を追加
+   * 以前の保存データを引き継ぐ（希望・確定シフト・提出・履歴などはそのまま）
+   * v3 → v4: 時間帯マスター・店舗10店（改訂前）・役職 GM/AM・個人設定
+   * v4 → v5: 蒲田ブロックの店舗候補を改訂（改訂版に無い4店は削除せず無効に）、期限の時刻・通知の送信履歴・テスター印
    */
   function migrate(s) {
-    if (s.version !== 3) return s;
-    var names = { morning: ['昼帯', 'Midday', '昼'], daytime: ['午後帯', 'Afternoon', '午'], evening: ['夜帯', 'Evening', '夜'], overnight: ['深夜帯（朝帯）', 'Overnight', '深'] };
-    var colors = { morning: 'green', daytime: 'teal', evening: 'blue', overnight: 'purple' };
-    s.settings.stamps.forEach(function (st) {
-      if (names[st.id]) { st.name = { ja: names[st.id][0], en: names[st.id][1] }; st.short = { ja: names[st.id][2], en: names[st.id][1].charAt(0) }; st.color = colors[st.id]; }
-    });
-    if (!s.settings.stamps.some(function (st) { return st.id === 'early'; })) s.settings.stamps.unshift(clone(STAMPS[0]));
-    s.settings.stampsVersion = (s.settings.stampsVersion || 1) + 1;
-    s.settings.allRange = clone(ALL_RANGE);
-    s.settings.allColor = 'lime';
-    s.settings.roles = clone(ROLES);
-    s.settings.amPerms = clone(AM_PERMS);
-    STORE_NAMES.forEach(function (name, i) {
-      var id = 's' + (i + 1);
-      var cur = s.locations.filter(function (l) { return l.id === id; })[0];
-      if (cur) { cur.name = { ja: name, en: name }; cur.block = '蒲田'; cur.blockStatus = 'candidate'; cur.active = true; cur.window = clone(ALL_RANGE); }
-      else { s.locations.push(makeLocation(i, name)); s.templates[id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
-    });
-    s.users.forEach(function (u) {
-      if (u.id === 'a_corp') { u.title = 'GM'; u.name = 'GM'; u.locationIds = s.locations.map(function (l) { return l.id; }); }
-      else if (u.role === 'store') { u.title = 'AM'; u.name = u.name.replace(/^\d号店 店長$/, function (m) { return 'AM（' + locationById(s, 's' + m.charAt(0)).name.ja + '）'; }); }
-    });
-    if (!s.users.some(function (u) { return u.id === 'a_am_new'; })) s.users.push({ id: 'a_am_new', order: 0, name: 'AM（追加店舗）', title: 'AM', role: 'store', locationIds: ['s4', 's5', 's6', 's7', 's8', 's9', 's10'] });
-    Object.keys(s.personalStamps || {}).forEach(function (k) { while (s.personalStamps[k].length < PERSONAL_SLOTS) s.personalStamps[k].push(null); });
-    s.users.forEach(function (u) { if (u.role === 'employee') s.profiles[u.id] = Object.assign(defaultProfile(), s.profiles[u.id] || {}); });
-    s.version = 4;
+    if (s.version === 3) {
+      var names = { morning: ['昼帯', 'Midday', '昼'], daytime: ['午後帯', 'Afternoon', '午'], evening: ['夜帯', 'Evening', '夜'], overnight: ['深夜帯（朝帯）', 'Overnight', '深'] };
+      var colors = { morning: 'green', daytime: 'teal', evening: 'blue', overnight: 'purple' };
+      s.settings.stamps.forEach(function (st) {
+        if (names[st.id]) { st.name = { ja: names[st.id][0], en: names[st.id][1] }; st.short = { ja: names[st.id][2], en: names[st.id][1].charAt(0) }; st.color = colors[st.id]; }
+      });
+      if (!s.settings.stamps.some(function (st) { return st.id === 'early'; })) s.settings.stamps.unshift(clone(STAMPS[0]));
+      s.settings.stampsVersion = (s.settings.stampsVersion || 1) + 1;
+      s.settings.allRange = clone(ALL_RANGE);
+      s.settings.allColor = 'lime';
+      s.settings.roles = clone(ROLES);
+      s.settings.amPerms = clone(AM_PERMS);
+      V4_STORE_NAMES.forEach(function (name, i) {
+        var id = 's' + (i + 1);
+        var cur = s.locations.filter(function (l) { return l.id === id; })[0];
+        if (cur) { cur.name = { ja: name, en: name }; cur.block = '蒲田'; cur.blockStatus = 'candidate'; cur.active = true; cur.window = clone(ALL_RANGE); }
+        else { s.locations.push({ id: id, name: { ja: name, en: name }, tz: 'Asia/Tokyo', window: clone(ALL_RANGE), block: '蒲田', blockStatus: 'candidate', active: true, wishUnit: 'month', leadDays: 10 }); s.templates[id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
+      });
+      s.users.forEach(function (u) {
+        if (u.id === 'a_corp') { u.title = 'GM'; u.name = 'GM'; u.locationIds = s.locations.map(function (l) { return l.id; }); }
+        else if (u.role === 'store') { u.title = 'AM'; u.name = u.name.replace(/^\d号店 店長$/, function (m) { return 'AM（' + locationById(s, 's' + m.charAt(0)).name.ja + '）'; }); }
+      });
+      if (!s.users.some(function (u) { return u.id === 'a_am_new'; })) s.users.push({ id: 'a_am_new', order: 0, name: 'AM（追加店舗）', title: 'AM', role: 'store', locationIds: ['s4', 's5', 's6', 's7', 's8', 's9', 's10'] });
+      Object.keys(s.personalStamps || {}).forEach(function (k) { while (s.personalStamps[k].length < PERSONAL_SLOTS) s.personalStamps[k].push(null); });
+      s.users.forEach(function (u) { if (u.role === 'employee') s.profiles[u.id] = Object.assign(defaultProfile(), s.profiles[u.id] || {}); });
+      s.version = 4;
+    }
+    if (s.version === 4) {
+      // 店舗: 改訂版の名前・並びに。改訂版に無い店舗は削除せず無効にする（勤務・履歴との関連を残す）
+      var order = {};
+      STORE_DEFS.forEach(function (def, i) {
+        order[def.id] = i;
+        var cur = locationById(s, def.id);
+        if (cur) { cur.name = { ja: def.name, en: def.name }; cur.active = true; cur.block = cur.block || '蒲田'; }
+        else { s.locations.push(makeLocation(def, i)); s.templates[def.id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
+      });
+      s.locations.forEach(function (l) {
+        if (l.deadlineMin == null) l.deadlineMin = h(24);
+        if (l.publishLead == null) { l.publishLead = 3; l.publishMin = h(18); }
+        if (REMOVED_V4.indexOf(l.id) >= 0 && order[l.id] == null) { l.active = false; l.removedFromBlock = true; l.note = '2026-12 の店舗候補改訂で候補から外した'; }
+      });
+      s.locations.sort(function (a, b) { return (order[a.id] == null ? 99 : order[a.id]) - (order[b.id] == null ? 99 : order[b.id]); });
+      // 試作で作ったアカウントはすべてテスト用（本番の利用者は、まだいない）
+      s.users.forEach(function (u) { if (/^(t\d{3}|a_)/.test(u.id)) u.isTester = true; });
+      s.users.forEach(function (u) { if (u.role === 'corp') u.locationIds = s.locations.map(function (l) { return l.id; }); });
+      s.settings.cooldowns = clone(COOLDOWNS);
+      s.notifyLog = s.notifyLog || [];
+      s.periodDeadlines = s.periodDeadlines || {};
+      s.publishPlans = s.publishPlans || {};
+      s.lateAllow = s.lateAllow || {};
+      s.version = 5;
+    }
     return s;
   }
 
@@ -413,8 +556,10 @@
       var raw = window.localStorage.getItem(KEY);
       if (!raw) {
         // 以前の保存先にデータがあれば引き継ぐ（以前のデータは消さずに残す）
-        var old = window.localStorage.getItem(OLD_KEY);
-        if (old) { var m = migrate(JSON.parse(old)); window.localStorage.setItem(KEY, JSON.stringify(m)); return m; }
+        for (var i = 0; i < OLD_KEYS.length; i++) {
+          var old = window.localStorage.getItem(OLD_KEYS[i]);
+          if (old) { var m = migrate(JSON.parse(old)); window.localStorage.setItem(KEY, JSON.stringify(m)); return m; }
+        }
       }
       return raw ? JSON.parse(raw) : null;
     } catch (e) { return memory; }
@@ -423,40 +568,92 @@
     memory = state;
     try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* 保存できない環境では、この画面の中だけで保持する */ }
   }
+  function addAudit(state, audit) {
+    if (!audit) return;
+    audit.at = nowIso();
+    state.audit.unshift(audit);
+    if (state.audit.length > 500) state.audit.length = 500;
+  }
 
   var Store = {
     KEY: KEY,
     COLORS: COLORS,
     PERSONAL_SLOTS: PERSONAL_SLOTS,
+    PATTERNS: PATTERNS,
     load: function () {
       var s = read();
-      if (!s || s.version !== VERSION) { s = seed(); write(s); }
+      if (!s || s.version !== VERSION) { s = s ? migrate(s) : null; if (!s || s.version !== VERSION) s = seed(); write(s); }
       // 後から足した項目（テストデータを作り直さずに使えるように）
-      if (!s.helpRequests) s.helpRequests = [];
-      if (!s.fixedPatterns) s.fixedPatterns = [];
+      ['helpRequests', 'fixedPatterns', 'notifyLog'].forEach(function (f) { if (!s[f]) s[f] = []; });
+      ['periodDeadlines', 'publishPlans', 'lateAllow'].forEach(function (f) { if (!s[f]) s[f] = {}; });
+      if (!s.settings.cooldowns) s.settings.cooldowns = clone(COOLDOWNS);
       s.users.forEach(function (u) { if (u.role === 'employee' && !s.profiles[u.id]) s.profiles[u.id] = defaultProfile(); });
-      s.users.forEach(function (u) { if (u.id === 'a_corp' && u.name === '企業管理者') u.name = 'GM'; });
       s.today = todayTokyo();
       return s;
     },
     reset: function () { var s = seed(); write(s); return s; },
     /*
      * 保存。読み込んだときの rev と保存先の rev が違えば、別の画面が先に保存している
-     * → 上書きせずに false を返し、画面は最新を読み直す（同時編集の上書き対策）
+     * → 上書きせずに false を返し、画面は最新を読み直す（同時編集の上書き対策・二重タップ対策）
      */
     commit: function (state, mutate, audit) {
       var latest = read();
       if (latest && latest.rev !== state.rev) return { ok: false, state: latest };
       mutate(state);
       state.rev += 1;
-      if (audit) {
-        audit.at = new Date().toISOString();
-        state.audit.unshift(audit);
-        if (state.audit.length > 500) state.audit.length = 500;
-      }
+      addAudit(state, audit);
       write(state);
       return { ok: true, state: state };
     },
+    /*
+     * 一斉通知を送る（催促・ヘルプ募集・確定通知・その他）
+     * req: { type, loc, caseKey, to:[userId], text, fromName, version?, meta? }
+     * 保存先の最新の送信履歴で、対象者ごとにクールタイムを判定する（画面を開き直しても・別の端末からでも同じ結果）
+     * 返り値: { ok, sent:[userId], blocked:[{uid,nextAt}], nextAt, state }
+     */
+    send: function (state, req, audit) {
+      var latest = read() || state;
+      if (latest.rev !== state.rev) return { ok: false, stale: true, sent: [], blocked: [], state: latest };
+      var st = cooldownStatus(latest, req);
+      if (!st.send.length) return { ok: false, sent: [], blocked: st.blocked, nextAt: st.nextAt, state: latest };
+      var at = now();
+      latest.messages.unshift({ id: 'msg' + latest.nextId++, type: req.type, caseKey: req.caseKey, version: req.version, locationId: req.loc, fromName: req.fromName, to: st.send.slice(), text: req.text, at: new Date(at).toISOString(), readBy: {}, meta: req.meta || null });
+      st.send.forEach(function (uid) { latest.notifyLog.push({ type: req.type, loc: req.loc, caseKey: req.caseKey, uid: uid, at: at, version: req.version }); });
+      // 送信履歴は60日分を残す
+      latest.notifyLog = latest.notifyLog.filter(function (e) { return e.at > at - 60 * 86400000; });
+      latest.rev += 1;
+      if (audit) { audit.detail = (audit.detail || '') + ' → ' + st.send.length + '名'; addAudit(latest, audit); }
+      write(latest);
+      return { ok: true, sent: st.send, blocked: st.blocked, nextAt: st.nextAt, state: latest };
+    },
+    cooldownStatus: cooldownStatus,
+    cooldownMs: cooldownMs,
+    // テストデータの一括削除・再生成（本番環境では使えない）
+    deleteTestData: function (state) {
+      if (!isTestEnv()) return { ok: false, reason: 'production', state: state };
+      var latest = read() || state;
+      removeTesters(latest);
+      latest.rev += 1;
+      addAudit(latest, { type: 'hTestData', loc: '*', detail: 'delete' });
+      write(latest);
+      return { ok: true, state: latest };
+    },
+    regenerateTestData: function (state) {
+      if (!isTestEnv()) return { ok: false, reason: 'production', state: state };
+      var latest = read() || state;
+      removeTesters(latest);
+      latest.today = todayTokyo();
+      latest.currentMonth = latest.today.slice(0, 7);
+      seedTesters(latest, rng(20261208));
+      latest.rev += 1;
+      addAudit(latest, { type: 'hTestData', loc: '*', detail: 'regenerate' });
+      write(latest);
+      return { ok: true, state: latest };
+    },
+    isTestEnv: isTestEnv,
+    setNow: function (ms) { nowOverride = ms; }, // テスト用（保存しない）
+    now: now,
+    nowIso: nowIso,
     newId: function (state) { return 'as' + state.nextId++; },
     requirementsFor: requirementsFor,
     overridesOn: overridesOn,
@@ -466,7 +663,12 @@
     locationById: locationById,
     openPeriod: openPeriod,
     deadlineOf: deadlineOf,
+    publishPlanOf: publishPlanOf,
+    isClosed: isClosed,
+    lateAllowed: lateAllowed,
+    canSubmit: canSubmit,
     submissionFor: submissionFor,
+    submissionStatus: submissionStatus,
     capFor: capFor,
     ngFnFor: ngFnFor,
     activeLocations: activeLocations,

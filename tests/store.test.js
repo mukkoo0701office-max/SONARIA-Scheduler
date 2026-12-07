@@ -6,7 +6,7 @@ const { loadStore } = require('./helpers/load-store');
 // 読み込み先（vm）で作られた配列は、そのままだと厳密比較できないので普通のデータにする
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-test('新しいテストデータ: 時間帯マスター・店舗10店（蒲田ブロック候補）・役職 GM/AM・クルー100名を10店に均等', () => {
+test('新しいテストデータ: 時間帯マスター・蒲田ブロック10店舗（改訂版）・GM/AM テスター・クルー50名（各店5名）', () => {
   const { Store } = loadStore();
   const t0 = Date.now();
   const s = plain(Store.load());
@@ -16,14 +16,23 @@ test('新しいテストデータ: 時間帯マスター・店舗10店（蒲田�
     ['朝帯', 300, 540], ['昼帯', 540, 840], ['午後帯', 840, 1080], ['夜帯', 1080, 1320], ['深夜帯（朝帯）', 1320, 1980]
   ]);
   assert.deepEqual(s.settings.allRange, { from: 0, to: 1440 });
-  assert.equal(s.locations.length, 10);
-  assert.equal(s.locations[0].name.ja, 'サンライズ蒲田店');
+  assert.deepEqual(s.locations.map((l) => l.name.ja), [
+    'すき家 鵜の木駅前店', 'すき家 大田久が原店', 'すき家 京急蒲田駅前店', 'すき家 サンライズ蒲田店', 'すき家 環八蒲田四丁目店',
+    'すき家 環八穴守稲荷店', 'すき家 糀谷店', 'すき家 池上通り中央店', 'すき家 大田南六郷店', 'すき家 大鳥居店'
+  ]);
   assert.ok(s.locations.every((l) => l.block === '蒲田' && l.blockStatus === 'candidate' && l.active));
+  const crews = s.users.filter((u) => u.role === 'employee');
+  const admins = s.users.filter((u) => u.role !== 'employee');
+  assert.equal(s.users.length, 52);
+  assert.equal(crews.length, 50);
+  assert.deepEqual(admins.map((u) => u.title).sort(), ['AM', 'GM']);
   const counts = {};
-  s.users.filter((u) => u.role === 'employee').forEach((u) => { counts[u.homeLocationId] = (counts[u.homeLocationId] || 0) + 1; });
-  assert.deepEqual(Object.values(counts), new Array(10).fill(10));
-  assert.deepEqual(s.settings.roles.map((r) => r.code), ['GM', 'AM']);
-  assert.ok(s.users.filter((u) => u.role !== 'employee').every((u) => ['GM', 'AM'].includes(u.title)));
+  crews.forEach((u) => { counts[u.homeLocationId] = (counts[u.homeLocationId] || 0) + 1; });
+  assert.deepEqual(Object.values(counts), new Array(10).fill(5));
+  assert.ok(s.users.every((u) => u.isTester && /@example\.test$/.test(u.email) && u.testerId));
+  assert.equal(new Set(crews.map((u) => u.name)).size, 50); // 架空氏名は重複しない
+  // 希望パターン13種がすべて入っている
+  assert.equal(new Set(crews.map((u) => u.pattern)).size, 13);
   assert.ok(Object.values(s.personalStamps).every((p) => p.length === 3));
 });
 
@@ -62,7 +71,7 @@ test('以前のデータ（version 3）を引き継ぐ: 希望・確定シフト
   const before = JSON.parse(JSON.stringify(v3));
   const { Store, mem } = loadStore({ 'sonaria-scheduler:v3': JSON.stringify(v3) });
   const s = plain(Store.load());
-  assert.equal(s.version, 4);
+  assert.equal(s.version, 5);
   // 既存データはそのまま
   assert.deepEqual(s.assignments, before.assignments);
   assert.deepEqual(s.availability, before.availability);
@@ -71,14 +80,17 @@ test('以前のデータ（version 3）を引き継ぐ: 希望・確定シフト
   // 以前の保存データは消さない
   assert.ok(mem['sonaria-scheduler:v3']);
   // マスター
-  assert.equal(s.locations.length, 10);
-  assert.equal(s.locations[0].name.ja, 'サンライズ蒲田店');
+  // v3 → v4 → v5: 改訂版の10店舗が有効、改訂版に無い店舗は無効（削除しない）
+  assert.equal(s.locations.filter((l) => l.active).length, 10);
+  assert.equal(s.locations.find((l) => l.id === 's1').name.ja, 'すき家 サンライズ蒲田店');
+  assert.ok(s.locations.find((l) => l.id === 's4' && !l.active && l.removedFromBlock));
   assert.equal(s.settings.stamps[0].id, 'early');
   assert.equal(s.settings.stamps.find((x) => x.id === 'morning').name.ja, '昼帯');
   assert.equal(s.settings.stamps.find((x) => x.id === 'morning').from, 540); // 時間は変わらない
-  assert.ok(s.templates.s10);
+  assert.ok(s.templates.s10 && s.templates.s14);
   assert.equal(s.users.find((u) => u.id === 'a_s1').title, 'AM');
   assert.equal(s.users.find((u) => u.id === 'a_s1').name, 'AM（サンライズ蒲田店）');
+  assert.ok(s.users.every((u) => u.isTester)); // 試作で作ったアカウントはテスト用の印が付く
   // 個人設定を足す（既存の値は残す）
   assert.equal(s.profiles.t001.weekHours, 20);
   assert.deepEqual(s.profiles.t001.ngDays, []);
@@ -91,9 +103,37 @@ test('個人設定はユーザーごとに分かれている（ほかのクル�
   const { Store } = loadStore();
   const s = Store.load();
   const ids = s.users.filter((u) => u.role === 'employee').map((u) => u.id);
+  const before = plain(s.profiles[ids[1]]);
   const r = Store.commit(s, (st) => { st.profiles[ids[0]].hiddenStamps = ['early']; st.profiles[ids[0]].ngDays = [2]; });
   assert.ok(r.ok);
   const again = plain(Store.load());
   assert.deepEqual(again.profiles[ids[0]].hiddenStamps, ['early']);
-  assert.ok(!(again.profiles[ids[1]].hiddenStamps || []).includes('early'));
+  assert.deepEqual(again.profiles[ids[0]].ngDays, [2]);
+  assert.deepEqual(again.profiles[ids[1]], before);
+});
+
+test('v4 → v5: 改訂版に無い店舗は無効にし、そこのクルー・勤務は残す。期限の時刻・送信履歴を足す', () => {
+  const { Store } = loadStore();
+  const v5 = plain(Store.load());
+  // v4 の形を作る（改訂前の s4 店舗にクルーと勤務がある）
+  const v4 = {
+    version: 4, rev: 3, today: v5.today, currentMonth: v5.currentMonth,
+    locations: ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10'].map((id) => ({ id, name: { ja: id, en: id }, block: '蒲田', blockStatus: 'candidate', active: true, wishUnit: 'month', leadDays: 10 })),
+    users: [{ id: 'a_corp', role: 'corp', title: 'GM', name: 'GM', locationIds: [] }, { id: 't001', role: 'employee', name: 'テスター1', homeLocationId: 's4', supportLocationIds: [] }],
+    availability: {}, submissions: {}, profiles: { t001: { ngDays: [] } }, templates: { hq: v5.templates.hq }, overrides: [], personalStamps: {},
+    assignments: [{ id: 'as1', userId: 't001', locationId: 's4', date: v5.today, from: 540, to: 840, status: 'published' }],
+    requests: [], messages: [], helpRequests: [], fixedPatterns: [], audit: [], nextId: 2, settings: v5.settings
+  };
+  delete v4.settings.cooldowns;
+  const { Store: S2 } = loadStore({ 'sonaria-scheduler:v4': JSON.stringify(v4) });
+  const s = plain(S2.load());
+  assert.equal(s.version, 5);
+  assert.equal(s.locations.find((l) => l.id === 's4').active, false);
+  assert.equal(s.users.find((u) => u.id === 't001').homeLocationId, 's4');
+  assert.equal(s.assignments.length, 1);
+  assert.equal(s.locations.filter((l) => l.active).length, 10);
+  assert.ok(s.locations.find((l) => l.id === 's13').name.ja.includes('池上通り中央店'));
+  assert.equal(s.locations.find((l) => l.id === 's1').deadlineMin, 1440);
+  assert.deepEqual(s.settings.cooldowns, { remind: 24, help: 3, publish: null, broadcast: 1 });
+  assert.equal(s.users.find((u) => u.id === 'a_corp').locationIds.length, s.locations.length);
 });
