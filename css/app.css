@@ -468,3 +468,23 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .test-foot { margin-top: 8px; padding: 16px; border-top: 2px dashed var(--control); background: var(--subtle); display: grid; gap: 8px; max-width: none; }
 .test-foot > * { max-width: 560px; width: 100%; margin-left: auto; margin-right: auto; }
 .test-foot-title { margin: 0; font-weight: 700; color: var(--navy); }
+
+/* いま触っている店舗の帯（メニューの下・固定） */
+.ctx-bar { --store: var(--navy); display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px 6px 12px; background: #fff; border: 1px solid var(--line); border-left: 6px solid var(--store); border-radius: 12px; box-shadow: 0 2px 8px rgba(24,43,69,.06); }
+.ctx-bar.ctx-all { border-left-color: var(--control); background: var(--subtle); color: var(--navy); }
+.ctx-main { flex: 1; display: grid; min-width: 0; line-height: 1.3; }
+.ctx-label { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
+.ctx-name { font-size: 18px; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.store-dot { --size: 14px; flex: none; width: var(--size); height: var(--size); border-radius: 999px; background: var(--store, var(--navy)); box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--store, var(--navy)); }
+.ctx-switch { position: relative; flex: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 1px solid var(--control); border-radius: 999px; background: #fff; color: var(--navy); font-weight: 700; font-size: 14px; cursor: pointer; }
+.ctx-switch-text { display: inline-flex; align-items: center; gap: 4px; pointer-events: none; }
+.ctx-switch .ico { width: 18px; height: 18px; }
+.ctx-select { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 16px; }
+.ctx-select:focus-visible + .ctx-switch-text, .ctx-switch:focus-within { outline: 3px solid var(--navy); outline-offset: 2px; }
+.scope { display: grid; gap: 14px; }
+.scope.scoped > .card { border-top: 4px solid var(--store); }
+.store-card .store-dot { margin-right: 2px; }
+.cmd-card { border: 2px solid var(--navy); }
+.cmd-link { justify-self: start; display: inline-flex; gap: 6px; }
+.all-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.all-row .li-name { flex: 1; min-width: 160px; }
