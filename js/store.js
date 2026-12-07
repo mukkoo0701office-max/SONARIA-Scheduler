@@ -7,7 +7,7 @@
  *   - 通知のクールタイムは、保存済みの送信履歴（notifyLog）で判定する → 画面を開き直しても、別の画面からでも有効
  *   TODO: 本番は Edge Function で同じ検証を行い、(種類・店舗・案件・対象者・時間枠) の一意制約で二重送信を防ぐ
  *
- * テストデータ: 蒲田ブロック10店舗 × クルー5名（架空）＋ GM テスター1名 ＋ AM テスター1名 ＝ 52アカウント
+ * テストデータ: 蒲田ブロック10店舗のクルー（架空。店舗ごとの人数は CREW_COUNTS、計213名）＋ GM テスター1名 ＋ AM テスター1名
  *   すべて isTester: true。本番環境（window.SONARIA_ENV === 'production'）では作らない
  */
 (function () {
@@ -146,7 +146,7 @@
       { bands: { early: 1, morning: 2, daytime: 3, evening: 3, overnight: 2 }, extra: [{ from: h(11), to: h(14), count: 1 }, { from: h(18), to: h(21), count: 1 }] }
     )
   };
-  // テストのクルーは1店舗5名なので、雛形も5名で回る人数にする（深夜は1名、ピークの上乗せなし）
+  // テスト用の店舗の雛形（深夜は1名、ピークの上乗せなし）。クルーの人数はこの雛形が 90〜95% 埋まるように決めている（CREW_COUNTS）
   var TEST_STORE_DAYS = makeDays(
     { bands: { early: 1, morning: 1, daytime: 1, evening: 2, overnight: 1 }, extra: [] },
     { bands: { early: 1, morning: 2, daytime: 1, evening: 2, overnight: 1 }, extra: [] }
@@ -173,29 +173,50 @@
     { key: 'submitted', label: '提出済み', bands: ['morning', 'evening'] },
     { key: 'late', label: '期限超過（締切までに未提出）', bands: ['evening'], status: 'late' }
   ];
+  /*
+   * 店舗ごとのクルーの人数（テストデータ）
+   * 各店舗の必要人数（雛形）に対して、その店舗のシフト作成の「仮配置案」で 90〜95% 埋まる人数にしてある
+   *   （2027年1月・店舗ごとに単独で作った場合。全店を続けて作ると、応援の人を先の店舗が使うぶん後の店舗は少し下がる）
+   * 確かめ方: tests/simulation.test.js「充足率」。雛形・パターン・希望の作り方を変えたら測り直す
+   */
+  var CREW_COUNTS = { s11: 20, s12: 21, s3: 21, s1: 22, s2: 23, s9: 19, s5: 15, s13: 23, s6: 25, s14: 24 };
+  var CREW_DEFAULT = 5;
+  function crewRng(li, k) { return rng(20261208 + li * 7919 + k * 104729); }
+  function crewCountFor(locId, counts) {
+    var c = counts || CREW_COUNTS;
+    return c[locId] != null ? c[locId] : (CREW_COUNTS[locId] != null ? CREW_COUNTS[locId] : CREW_DEFAULT);
+  }
   // 架空の氏名（実在の従業員情報は使わない）
   var SURNAMES = ['青木', '石田', '上野', '江口', '大野', '加藤', '木村', '工藤', '小池', '斉藤', '佐野', '清水', '杉山', '高田', '千葉', '土屋', '中川', '西村', '野口', '橋本', '平野', '藤井', '松本', '宮田', '森'];
   var GIVEN = ['陽菜', '蓮', '結衣', '湊', '美咲', '颯太', '葵', '大和', '凛', '悠真', '咲', '陸', '芽衣', '樹', '彩', '翔', '真央', '健', '七海', '拓海', '花', '優斗', '楓', '亮', '詩織', '駿', '菜々', '航', '紗希', '誠'];
 
   /*
-   * テスター 52 名を作る（クルー50名 ＋ GM・AM テスター）
-   * クルーは各店舗5名。2割ほどはほかの1店舗にも応援に入れる
+   * テスターを作る（クルー ＋ GM・AM テスター）
+   * クルーの人数は店舗ごと（CREW_COUNTS）。6人に1人がほかの1店舗にも応援に入れる
    */
-  function buildTesters(rand, locations) {
+  function buildTesters(rand, locations, counts) {
+    void rand;
     var users = [];
-    for (var i = 0; i < 50; i++) {
-      var loc = locations[Math.floor(i / 5)];
+    var slots = [];
+    // 店舗ごとに k 番目のクルーを作る。乱数は（店舗・k）ごとに分けるので、ある店舗の人数を変えてもほかの店舗の人は変わらない
+    locations.forEach(function (l, li) { for (var k = 0; k < crewCountFor(l.id, counts); k++) slots.push({ loc: l, li: li, k: k }); });
+    for (var i = 0; i < slots.length; i++) {
+      var loc = slots[i].loc;
+      var cr = crewRng(slots[i].li, slots[i].k);
       var support = [];
-      if (rand() < 0.2) {
+      // 応援に入れる店舗: 各店舗の6人に1人が、ほかの1店舗へ（どの店舗にも同じくらい応援が来るよう順番に割り振る）
+      if (slots[i].k % 6 === 3) {
         var others = locations.filter(function (l) { return l.id !== loc.id; });
-        support.push(others[Math.floor(rand() * others.length)].id);
+        support.push(others[(slots[i].li + Math.floor(slots[i].k / 6)) % others.length].id);
       }
-      var pat = PATTERNS[i % PATTERNS.length];
+      cr();
+      // パターンは店舗の中で順番に回す（どの店舗にも13パターンが混ざる）
+      var pat = PATTERNS[(slots[i].k + slots[i].li * 5) % PATTERNS.length];
       users.push({
         id: 'c' + pad3(i + 1),
         testerId: 'T' + pad3(i + 1),
         order: i + 1,
-        name: SURNAMES[i % SURNAMES.length] + ' ' + GIVEN[(i * 7) % GIVEN.length],
+        name: SURNAMES[i % SURNAMES.length] + ' ' + GIVEN[(i * 7 + Math.floor(i / 150)) % GIVEN.length],
         email: 'crew' + pad3(i + 1) + '@example.test', // 架空のメールアドレス（実在の利用者には送らない）
         role: 'employee',
         homeLocationId: loc.id,
@@ -203,7 +224,8 @@
         position: i % 2 ? 'hall' : 'kitchen',
         lang: 'ja',
         isTester: true,
-        pattern: pat.key
+        pattern: pat.key,
+        seedKey: slots[i].li + ':' + slots[i].k
       });
     }
     // title: 役職マスターの GM / AM。role は画面の権限（corp=全店、store=担当店舗だけ）
@@ -360,15 +382,18 @@
     }
   }
 
-  function seedTesters(state, rand) {
+  function seedTesters(state, rand, counts) {
     var cur = state.currentMonth;
     var next = shiftMonth(cur, 1);
     var locs = activeLocations(state);
-    var users = buildTesters(rand, locs);
+    var users = buildTesters(rand, locs, counts);
     var crews = users.filter(function (u) { return u.role === 'employee'; });
     state.users = state.users.concat(users);
     crews.forEach(function (u) {
       var pat = PATTERNS.filter(function (x) { return x.key === u.pattern; })[0];
+      // 本人ごとの乱数（店舗・番号から決まる。buildTesters で使った分の続き）
+      var sk = u.seedKey.split(':');
+      var rand = crewRng(Number(sk[0]) + 100, Number(sk[1]));
       var open = openPeriod(state, u.homeLocationId);
       var prof = defaultProfile();
       prof.ngDays = (pat.ngDays || []).slice();
@@ -437,12 +462,16 @@
       });
     });
     // 店舗間の応援勤務の例: 2店目のクルーが1店目にヘルプで入る（今月の受付済みの日）
-    var helper = byLoc(1).filter(function (u) { return state.profiles[u.id].helpPref !== 'no'; })[0];
-    if (helper) {
-      var hd = E.addDays(state.today, -1);
-      var ha = { id: 'as' + state.nextId++, userId: helper.id, locationId: locs[0].id, date: hd, from: h(18), to: h(26), status: 'published', help: true, helpFrom: helper.homeLocationId, breaks: E.defaultBreaks(h(18), h(26)) };
-      if (!E.conflictsFor(state.assignments, ha).length) state.assignments.push(ha);
-    }
+    // 重ならない人を探す（その日のほかの勤務と重なる人は飛ばす）
+    var hd = E.addDays(state.today, -1);
+    byLoc(1).some(function (helper) {
+      if (state.profiles[helper.id].helpPref === 'no') return false;
+      var ha = { userId: helper.id, locationId: locs[0].id, date: hd, from: h(18), to: h(26), status: 'published', help: true, helpFrom: helper.homeLocationId, breaks: E.defaultBreaks(h(18), h(26)) };
+      if (E.conflictsFor(state.assignments, ha).length || E.availabilityFor(state.availability, helper.id, hd, ha.from, ha.to, ng) === 'unavailable') return false;
+      ha.id = 'as' + state.nextId++;
+      state.assignments.push(ha);
+      return true;
+    });
     return state;
   }
 
@@ -580,6 +609,7 @@
     COLORS: COLORS,
     PERSONAL_SLOTS: PERSONAL_SLOTS,
     PATTERNS: PATTERNS,
+    CREW_COUNTS: CREW_COUNTS,
     load: function () {
       var s = read();
       if (!s || s.version !== VERSION) { s = s ? migrate(s) : null; if (!s || s.version !== VERSION) s = seed(); write(s); }
@@ -638,13 +668,13 @@
       write(latest);
       return { ok: true, state: latest };
     },
-    regenerateTestData: function (state) {
+    regenerateTestData: function (state, opts) {
       if (!isTestEnv()) return { ok: false, reason: 'production', state: state };
       var latest = read() || state;
       removeTesters(latest);
       latest.today = todayTokyo();
       latest.currentMonth = latest.today.slice(0, 7);
-      seedTesters(latest, rng(20261208));
+      seedTesters(latest, rng(20261208), opts && opts.crewCounts);
       latest.rev += 1;
       addAudit(latest, { type: 'hTestData', loc: '*', detail: 'regenerate' });
       write(latest);

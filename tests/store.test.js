@@ -6,7 +6,7 @@ const { loadStore } = require('./helpers/load-store');
 // 読み込み先（vm）で作られた配列は、そのままだと厳密比較できないので普通のデータにする
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-test('新しいテストデータ: 時間帯マスター・蒲田ブロック10店舗（改訂版）・GM/AM テスター・クルー50名（各店5名）', () => {
+test('新しいテストデータ: 時間帯マスター・蒲田ブロック10店舗（改訂版）・GM/AM テスター・クルー（店舗ごとの人数は CREW_COUNTS）', () => {
   const { Store } = loadStore();
   const t0 = Date.now();
   const s = plain(Store.load());
@@ -23,14 +23,16 @@ test('新しいテストデータ: 時間帯マスター・蒲田ブロック10�
   assert.ok(s.locations.every((l) => l.block === '蒲田' && l.blockStatus === 'candidate' && l.active));
   const crews = s.users.filter((u) => u.role === 'employee');
   const admins = s.users.filter((u) => u.role !== 'employee');
-  assert.equal(s.users.length, 52);
-  assert.equal(crews.length, 50);
+  const want = Store.CREW_COUNTS;
+  const total = Object.values(want).reduce((a, b) => a + b, 0);
+  assert.equal(crews.length, total);
+  assert.equal(s.users.length, total + 2);
   assert.deepEqual(admins.map((u) => u.title).sort(), ['AM', 'GM']);
   const counts = {};
   crews.forEach((u) => { counts[u.homeLocationId] = (counts[u.homeLocationId] || 0) + 1; });
-  assert.deepEqual(Object.values(counts), new Array(10).fill(5));
+  s.locations.forEach((l) => assert.equal(counts[l.id], want[l.id], l.name.ja));
   assert.ok(s.users.every((u) => u.isTester && /@example\.test$/.test(u.email) && u.testerId));
-  assert.equal(new Set(crews.map((u) => u.name)).size, 50); // 架空氏名は重複しない
+  assert.equal(new Set(crews.map((u) => u.name)).size, total); // 架空氏名は重複しない
   // 希望パターン13種がすべて入っている
   assert.equal(new Set(crews.map((u) => u.pattern)).size, 13);
   assert.ok(Object.values(s.personalStamps).every((p) => p.length === 3));

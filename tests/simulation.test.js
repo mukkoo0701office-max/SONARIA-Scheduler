@@ -1,4 +1,4 @@
-// テストシミュレーション（架空テスター52名で、指示書の13項目を保存側の処理で確かめる）
+// テストシミュレーション（架空テスター（クルー＋GM・AM）で、指示書の13項目を保存側の処理で確かめる）
 // 画面の確認（月・週・日の表示、スタンプ非表示の見た目など）はブラウザで行い、docs/TEST_SIMULATION_RESULTS.md に記録する
 'use strict';
 const test = require('node:test');
@@ -17,7 +17,7 @@ function setup(extra) {
   return Object.assign(env, { s, crews });
 }
 
-test('1. 50人分の希望シフトを提出できる', () => {
+test('1. 全クルー分の希望シフトを提出できる（指示書の50人以上）', () => {
   const { Store, s, crews } = setup();
   let st = s;
   crews.forEach((u) => {
@@ -27,7 +27,8 @@ test('1. 50人分の希望シフトを提出できる', () => {
     st = r.state;
   });
   const done = crews.filter((u) => Store.submissionStatus(st, u, Store.openPeriod(st, u.homeLocationId)) === 'submitted');
-  assert.equal(done.length, 50);
+  assert.ok(crews.length >= 50);
+  assert.equal(done.length, crews.length);
 });
 
 test('2. 未提出者を自動で抽出できる（「希望未提出」「期限超過」パターンの人）', () => {
@@ -188,7 +189,7 @@ test('13. テストデータの一括削除・再生成（本番の利用者は�
   assert.equal(Object.keys(r.state.availability).length, 0);
   assert.equal(r.state.locations.length, 10); // マスターは残る
   r = Store.regenerateTestData(r.state);
-  assert.equal(r.state.users.length, 53);
+  assert.equal(r.state.users.length, r0.state.users.length);
   assert.ok(r.state.users.some((u) => u.id === 'real1'));
   // 本番環境では作らない・消さない
 });
@@ -206,4 +207,26 @@ test('13b. 本番環境（SONARIA_ENV=production）ではテスターを作ら�
   assert.equal(s.users.length, 0);
   assert.equal(window.SchedStore.regenerateTestData(s).ok, false);
   assert.equal(window.SchedStore.deleteTestData(s).ok, false);
+});
+
+test('充足率: どの店舗も、シフト作成の仮配置案でテスターの希望から必要人数の 90〜95% を埋められる（2027年1月）', () => {
+  const { Store, E, s } = setup();
+  const next = Store.shiftMonth(s.currentMonth, 1);
+  const dates = E.monthDates(next);
+  const ng = Store.ngFnFor(s);
+  Store.activeLocations(s).forEach((loc) => {
+    // 画面の「仮配置案」と同じ: その店舗だけを、日付順に埋める
+    const work = s.assignments.slice();
+    dates.forEach((d) => {
+      const ctx = { users: Store.usersForLocation(s, loc.id), availability: s.availability, assignments: work, ngFn: ng };
+      E.autoFill(ctx, loc.id, d, Store.requirementsFor(s, loc.id, d), { capFor: Store.capFor(s) }).forEach((a) => work.push(a));
+    });
+    let need = 0;
+    let have = 0;
+    dates.forEach((d) => { const f = E.fill(Store.requirementsFor(s, loc.id, d), work.filter((a) => a.locationId === loc.id), d); need += f.need; have += f.have; });
+    const rate = have / need;
+    assert.ok(rate >= 0.9 && rate <= 0.95, loc.name.ja + ' ' + (rate * 100).toFixed(1) + '%');
+    // 同じ人の重複配置は1件もない
+    work.forEach((a) => assert.equal(E.conflictsFor(work, a).length, 0));
+  });
 });
