@@ -214,7 +214,26 @@
    * 記録が無い日は unanswered（未回答）。未回答を勤務可能として扱わない（仕様 4）
    * 返り値: preferred / available / outside（希望時間の外）/ unanswered / unavailable
    */
-  function availabilityFor(availability, userId, date, from, to) {
+  // ---------- 勤務不可曜日 ----------
+  /*
+   * その日が本人の設定で勤務不可か
+   * 優先順位: 1. 個別日付の例外（dayExceptions[date] = 'ok' / 'ng'） 2. 毎週の勤務不可曜日（ngDays） 3. 通常の希望
+   */
+  function isNgDay(profile, date) {
+    if (!profile) return false;
+    var ex = profile.dayExceptions && profile.dayExceptions[date];
+    if (ex === 'ok') return false;
+    if (ex === 'ng') return true;
+    return (profile.ngDays || []).indexOf(weekday(date)) >= 0;
+  }
+  var NG_REC = { status: 'unavailable', ranges: [], ng: true };
+  // 希望の記録。ngFn(userId, date) が真なら、希望の中身に関わらず勤務不可として扱う（希望のデータは消さない）
+  function recOf(availability, userId, date, ngFn) {
+    if (ngFn && ngFn(userId, date)) return NG_REC;
+    return availability[userId + '|' + date];
+  }
+
+  function availabilityFor(availability, userId, date, from, to, ngFn) {
     var spans = [];
     var unavailable = false;
     var answered = false;
@@ -229,14 +248,14 @@
         } else spans.push({ from: s.from, to: s.to, pref: rec.status === 'preferred' || !!r.pref });
       });
     }
-    var own = availability[userId + '|' + date];
+    var own = recOf(availability, userId, date, ngFn);
     if (own) answered = true;
     collect(own, 0);
     // 前日の日跨ぎの希望（例: 前日 22:00〜翌09:00）
-    var prev = availability[userId + '|' + addDays(date, -1)];
+    var prev = recOf(availability, userId, addDays(date, -1), ngFn);
     if (prev && prev.status !== 'unavailable') collect(prev, DAY);
     // 翌日にはみ出す勤務は、翌日の勤務不可とも照合し、翌日の希望ともつなげる
-    if (to > DAY) collect(availability[userId + '|' + addDays(date, 1)], -DAY);
+    if (to > DAY) collect(recOf(availability, userId, addDays(date, 1), ngFn), -DAY);
     if (unavailable) return 'unavailable';
     spans.sort(function (a, b) { return a.from - b.from; });
     var cursor = from;
@@ -329,7 +348,7 @@
     ctx.users.forEach(function (u) {
       var probe = { id: '__probe', userId: u.id, date: date, from: from, to: to };
       var conflict = conflictsFor(ctx.assignments, probe);
-      var status = availabilityFor(ctx.availability, u.id, date, from, to);
+      var status = availabilityFor(ctx.availability, u.id, date, from, to, ctx.ngFn);
       var row = { user: u, status: status, home: u.homeLocationId === locationId, weekMinutes: minutesFor(ctx.assignments, u.id, week), conflict: conflict };
       if (conflict.length) { row.reason = 'conflict'; excluded.push(row); }
       else if (status === 'unavailable') { row.reason = 'unavailable'; excluded.push(row); }
@@ -342,15 +361,15 @@
   }
 
   // 希望の時間帯（開始日の軸。日跨ぎは 1440 を超えたまま）＋前日からはみ出した分
-  function availableSpans(availability, userId, date) {
+  function availableSpans(availability, userId, date, ngFn) {
     var out = [];
-    var own = availability[userId + '|' + date];
+    var own = recOf(availability, userId, date, ngFn);
     if (own && own.status !== 'unavailable') {
       (own.ranges && own.ranges.length ? own.ranges : [{ from: 0, to: DAY }]).forEach(function (r) {
         out.push({ from: r.from, to: r.to, pref: own.status === 'preferred' || !!r.pref });
       });
     }
-    var prev = availability[userId + '|' + addDays(date, -1)];
+    var prev = recOf(availability, userId, addDays(date, -1), ngFn);
     if (prev && prev.status !== 'unavailable' && prev.ranges) {
       prev.ranges.forEach(function (r) {
         if (r.to > DAY) out.push({ from: Math.max(0, r.from - DAY), to: r.to - DAY, pref: prev.status === 'preferred' || !!r.pref });
@@ -395,7 +414,7 @@
           var cap = opts.capFor ? Math.min(weekCap, opts.capFor(u) || weekCap) : weekCap;
           if (minutesFor(current, u.id, week) >= cap) return;
           var mine = current.filter(function (a) { return a.userId === u.id; });
-          availableSpans(ctx.availability, u.id, date).forEach(function (s) {
+          availableSpans(ctx.availability, u.id, date, ctx.ngFn).forEach(function (s) {
             var from = Math.max(s.from, gap.from);
             var end = gap.to === DAY && s.to > DAY ? s.to : Math.min(s.to, gap.to);
             if (end - from < Math.min(minLen, gap.to - gap.from)) return;
@@ -420,7 +439,7 @@
             }
             if (!plan) return;
             var test = { id: plan.extend ? plan.extend.id || '__self' : '__probe', userId: u.id, date: plan.extend ? plan.extend.date : date, from: plan.from, to: plan.to };
-            if (availabilityFor(ctx.availability, u.id, test.date, test.from, test.to) === 'unavailable') return;
+            if (availabilityFor(ctx.availability, u.id, test.date, test.from, test.to, ctx.ngFn) === 'unavailable') return;
             if (conflictsFor(current.filter(function (x) { return x !== plan.extend; }), test).length) return;
             var gain = plan.extend ? (plan.to - plan.from) - (plan.extend.to - plan.extend.from) : plan.to - plan.from;
             var score = Math.min(gain, gap.to - gap.from) * 10 + (s.pref ? 300 : 0) + (u.homeLocationId === locationId ? 200 : 0) + (plan.extend ? 150 : 0) - minutesFor(current, u.id, week) / 6;
@@ -441,12 +460,12 @@
   /*
    * 固定シフト（「毎週 月・水・金 9:00〜14:00」など）を、日付の並びに展開する
    * patterns: [{ userId, locationId, days:[曜日0-6], from, to }]
-   * - 本人がその日を「勤務不可」にしていれば入れない（理由: unavailable）
+   * - 本人がその日を「勤務不可」にしていれば入れない（理由: unavailable）。ngFn で勤務不可曜日も見る
    * - 同じ人の勤務と重なれば入れない（理由: conflict）
    * - 希望が空欄の日は、固定なので入れる
    * 返り値: { add: [勤務], skipped: [{ userId, date, reason }] }
    */
-  function expandFixed(patterns, dates, availability, assignments) {
+  function expandFixed(patterns, dates, availability, assignments, ngFn) {
     var add = [];
     var skipped = [];
     var work = (assignments || []).slice();
@@ -456,7 +475,7 @@
         var a = { userId: p.userId, locationId: p.locationId, date: d, from: p.from, to: p.to, status: 'draft', fixed: true };
         // すでに同じ固定が入っていれば何もしない
         if (work.some(function (x) { return x.userId === a.userId && x.date === d && x.from === a.from && x.to === a.to && x.locationId === a.locationId; })) return;
-        if (availabilityFor(availability, p.userId, d, p.from, p.to) === 'unavailable') { skipped.push({ userId: p.userId, date: d, reason: 'unavailable' }); return; }
+        if (availabilityFor(availability, p.userId, d, p.from, p.to, ngFn) === 'unavailable') { skipped.push({ userId: p.userId, date: d, reason: 'unavailable' }); return; }
         if (conflictsFor(work, a).length) { skipped.push({ userId: p.userId, date: d, reason: 'conflict' }); return; }
         a.breaks = defaultBreaks(a.from, a.to);
         work.push(a);
@@ -558,6 +577,7 @@
     candidates: candidates,
     autoFill: autoFill,
     applyOverrides: applyOverrides,
+    isNgDay: isNgDay,
     expandFixed: expandFixed,
     periodOf: periodOf,
     shiftPeriod: shiftPeriod,
