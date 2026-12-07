@@ -334,3 +334,5 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .swatch { width: 32px; height: 32px; border-radius: 999px; border: 2px solid var(--c-line); background: var(--c-bg); cursor: pointer; }
 .swatch.on { box-shadow: 0 0 0 3px var(--navy); }
 .stp-lbl { min-width: 96px; }
+.stamp-reset { background: #fff; border-left: 6px solid var(--control); }
+.stamp-reset .stamp-name { color: var(--short); }
