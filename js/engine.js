@@ -549,6 +549,75 @@
     return p;
   }
 
+  // ---------- 日時（日本時間）・期限 ----------
+  /*
+   * 期限などの日時は ISO 文字列（日本時間 +09:00）で持つ。日本には夏時間が無いので +09:00 固定
+   * 「12月15日 24:00」= その日の終わり → 内部では「12月16日 00:00」として保存する（jstAt で 1440 分を渡す）
+   * 利用者向けには deadlineParts で「12月15日 24:00」に戻して表示する
+   */
+  function jstAt(date, minutes) {
+    var d = addDays(date, Math.floor(minutes / DAY));
+    var m = ((minutes % DAY) + DAY) % DAY;
+    return d + 'T' + pad(Math.floor(m / 60)) + ':' + pad(m % 60) + ':00+09:00';
+  }
+  function jstMs(iso) { return Date.parse(iso); }
+  // ミリ秒（または ISO）→ 日本時間の { date, minutes }
+  function jstParts(x) {
+    var ms = typeof x === 'number' ? x : Date.parse(x);
+    var d = new Date(ms + 9 * 3600000);
+    return { date: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() };
+  }
+  // 期限の表示用: 0:00 ちょうどは「前日の 24:00」にする
+  function deadlineParts(iso) {
+    var p = jstParts(iso);
+    if (p.minutes === 0) return { date: addDays(p.date, -1), minutes: DAY, text: '24:00' };
+    return { date: p.date, minutes: p.minutes, text: pad(Math.floor(p.minutes / 60)) + ':' + pad(p.minutes % 60) };
+  }
+  // 期限を過ぎたか（期限の時刻ちょうどで締切。「24:00まで」は 23:59 まで提出できる）
+  function isPast(iso, nowMs) { return nowMs >= Date.parse(iso); }
+  // 期間の締切: 開始日の leadDays 日前の deadlineMin 分（初期は 1440 = 24:00）
+  function periodDeadlineAt(p, leadDays, deadlineMin) {
+    return jstAt(addDays(p.start, -leadDays), deadlineMin == null ? DAY : deadlineMin);
+  }
+  // いま受付中の期間（締切の時刻を過ぎていない、いちばん近い期間）。deadlineFor(p) で期間ごとの締切（延長など）を返す
+  function openPeriodAt(unit, nowMs, deadlineFor) {
+    var p = periodOf(unit, jstParts(nowMs).date);
+    for (var i = 0; i < 12 && isPast(deadlineFor(p), nowMs); i++) p = shiftPeriod(p, 1);
+    return p;
+  }
+
+  // ---------- 通知のクールタイム ----------
+  /*
+   * 同じ通知（種類・店舗・案件・対象者が同じ）を、クールタイムの間は送らない
+   * log: [{ type, loc, caseKey, uid, at(ms), version }]
+   * 対象者ごとに分ける: send = 送ってよい人、blocked = クールタイム中の人（次に送れる時刻つき）
+   * cooldownMs が Infinity のときは「同じ version には1回だけ」（確定通知）
+   */
+  function splitByCooldown(log, base, uids, cooldownMs, nowMs) {
+    var send = [];
+    var blocked = [];
+    uids.forEach(function (uid) {
+      var last = null;
+      (log || []).forEach(function (e) {
+        if (e.type !== base.type || e.loc !== base.loc || e.caseKey !== base.caseKey || e.uid !== uid) return;
+        if (base.version != null && e.version !== base.version) return;
+        if (!last || e.at > last.at) last = e;
+      });
+      if (last && (cooldownMs === Infinity || nowMs < last.at + cooldownMs)) blocked.push({ uid: uid, nextAt: cooldownMs === Infinity ? null : last.at + cooldownMs });
+      else send.push(uid);
+    });
+    return { send: send, blocked: blocked };
+  }
+  // 確定内容の版（中身が変わったら別の版になる）
+  function publishVersion(assignments) {
+    var key = (assignments || []).map(function (a) {
+      return [a.id, a.userId, a.date, a.from, a.to, (a.breaks || []).map(function (b) { return b.from + '-' + b.to; }).join('/')].join('|');
+    }).sort().join(';');
+    var h = 5381;
+    for (var i = 0; i < key.length; i++) h = ((h * 33) ^ key.charCodeAt(i)) >>> 0;
+    return 'v' + h.toString(36) + '.' + (assignments || []).length;
+  }
+
   return {
     DAY: DAY,
     JUDGE_STEP: JUDGE_STEP,
@@ -578,6 +647,15 @@
     autoFill: autoFill,
     applyOverrides: applyOverrides,
     isNgDay: isNgDay,
+    jstAt: jstAt,
+    jstMs: jstMs,
+    jstParts: jstParts,
+    deadlineParts: deadlineParts,
+    isPast: isPast,
+    periodDeadlineAt: periodDeadlineAt,
+    openPeriodAt: openPeriodAt,
+    splitByCooldown: splitByCooldown,
+    publishVersion: publishVersion,
     expandFixed: expandFixed,
     periodOf: periodOf,
     shiftPeriod: shiftPeriod,

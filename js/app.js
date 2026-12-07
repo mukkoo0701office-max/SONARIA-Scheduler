@@ -58,10 +58,25 @@
     return new Intl.DateTimeFormat(I.locale(), { timeZone: 'UTC', year: 'numeric', month: 'long' }).format(new Date(ym + '-01T00:00:00Z'));
   }
   function wdName(w) { return t('weekdaysShort')[(w + 6) % 7]; }
-  function locName(id) {
+  // 店舗名: 画面では「すき家 」を省いた短い名前、店舗マスターでは正式名称（locFull）
+  function locFull(id) {
     if (id === 'hq') return S.templates.hq.name[I.lang] || S.templates.hq.name.ja;
     var l = St.locationById(S, id);
     return l ? (l.name[I.lang] || l.name.ja) : id;
+  }
+  function locName(id) { return locFull(id).replace(/^すき家\s*/, ''); }
+  /*
+   * 日時の表示（日本時間）。期限・予定・通知・履歴はすべて時刻まで出す
+   *   fmtDT: 2026年12月10日(木) 12:45 / fmtDL: 期限用。0:00 ちょうどは前日の「24:00」で出す
+   */
+  function hhmm(min) { return E.splitTime(min).text; }
+  function fmtDT(iso, withYear) {
+    var p = E.jstParts(iso);
+    return fmtDate(p.date, withYear ? { year: 'numeric' } : null) + ' ' + hhmm(p.minutes);
+  }
+  function fmtDL(iso, withYear) {
+    var p = E.deadlineParts(iso);
+    return fmtDate(p.date, withYear ? { year: 'numeric' } : null) + ' ' + p.text;
   }
   function stampName(s) { return s.name[I.lang] || s.name.ja; }
   // 本人の勤務不可曜日・例外日（優先: 例外日 → 毎週の曜日 → 通常の希望）
@@ -116,6 +131,7 @@
       '<main class="main">' + body + '</main>' +
       '<div class="toast" role="status" aria-live="polite">' + (ui.toast ? '<span>' + esc(ui.toast) + '</span>' : '') + '</div>' +
       '<footer class="foot"><button type="button" class="link" data-act="reset">' + esc(t('resetData')) + '</button></footer>';
+    initWheels();
   }
   function header(me) {
     var langs = I.languages.map(function (l) {
@@ -131,6 +147,39 @@
       '</div></div></header>';
   }
 
+  // ---------- アイコン（線のアイコン。色は文字色に合わせる） ----------
+  var ICONS = {
+    tasks: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/>',
+    shift: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    send: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>',
+    help: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M5.6 5.6l3.6 3.6M14.8 14.8l3.6 3.6M18.4 5.6l-3.6 3.6M9.2 14.8l-3.6 3.6"/>',
+    more: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+    wish: '<path d="M9 3h6v6l2 3H7l2-3z"/><path d="M5 15h14v3H5zM4 21h16"/>',
+    mine: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4"/>',
+    store: '<path d="M4 10v10h16V10"/><path d="M3 10l2-6h14l2 6z"/><path d="M10 20v-5h4v5"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+    overview: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/>',
+    tpl: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    staff: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.5c3 0 5.5 2.4 5.5 5.5"/>',
+    roles: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M8 17c.8-1.8 2.3-3 4-3s3.2 1.2 4 3"/>',
+    stamps: '<path d="M12 3a9 9 0 100 18c1 0 1.5-.7 1.5-1.5 0-.5-.3-.9-.3-1.4 0-.8.6-1.4 1.4-1.4H17a4 4 0 004-4c0-4.4-4-8.7-9-8.7z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/>',
+    notify: '<path d="M6 16v-5a6 6 0 1112 0v5l2 2H4z"/><path d="M10 20a2 2 0 004 0"/>',
+    testdata: '<path d="M9 3h6M10 3v6L5 19a1.5 1.5 0 001.3 2h11.4A1.5 1.5 0 0019 19l-5-10V3"/><path d="M7.5 15h9"/>',
+    hist: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    chevron: '<path d="M6 9l6 6 6-6"/>'
+  };
+  function icon(name, cls) {
+    return '<svg class="ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || '') + '</svg>';
+  }
+  // アイコンが上・文字が下のメニュー（スマホで押しやすい）
+  function iconNav(items, act, current, label) {
+    return '<nav class="icon-nav" style="--n:' + items.length + '" aria-label="' + esc(label) + '">' + items.map(function (x) {
+      var on = x.on != null ? x.on : current === x.id;
+      return '<button type="button" class="inav' + (on ? ' on' : '') + '" aria-pressed="' + on + '"' + (x.expanded != null ? ' aria-expanded="' + x.expanded + '"' : '') + ' data-act="' + (x.act || act) + '" data-v="' + x.id + '">' +
+        icon(x.icon) + '<span class="inav-label">' + esc(x.label) + '</span>' + (x.badge ? '<span class="badge-n inav-badge">' + x.badge + '</span>' : '') + '</button>';
+    }).join('') + '</nav>';
+  }
+
   // ---------- ログイン（テスト用） ----------
   function loginView() {
     var admins = S.users.filter(function (u) { return u.role !== 'employee'; });
@@ -139,13 +188,22 @@
       var role = u.role === 'employee' ? t('crew') + '・' + locName(u.homeLocationId) : St.roleName(S, u.title || 'AM');
       return '<option value="' + u.id + '">' + esc(u.name + '（' + role + '）') + '</option>';
     }
+    if (!S.users.length) {
+      // テストデータを消した直後など。テスト環境だけ、ここから作り直せる
+      return '<section class="card narrow"><h1 class="h1">' + esc(t('loginTitle')) + '</h1><p class="muted">' + esc(t('noAccounts')) + '</p>' +
+        (St.isTestEnv() ? '<button type="button" class="btn btn-primary btn-block" data-act="tdregen">' + icon('testdata') + ' ' + esc(t('tdRegen')) + '</button>' : '') + '</section>';
+    }
+    // クルーは店舗ごとにまとめる
+    var byStore = {};
+    testers.forEach(function (u) { (byStore[u.homeLocationId] = byStore[u.homeLocationId] || []).push(u); });
     return '<section class="card narrow">' +
       '<h1 class="h1">' + esc(t('loginTitle')) + '</h1>' +
       '<p class="muted">' + esc(t('loginHelp')) + '</p>' +
+      (St.isTestEnv() ? '<p class="tag tag-draft">' + esc(t('testEnvBadge')) + '</p>' : '') +
       '<label class="lbl" for="acct">' + esc(t('account')) + '</label>' +
       '<select id="acct" class="sel">' +
       '<optgroup label="' + esc(t('groupAdmins')) + '">' + admins.map(opt).join('') + '</optgroup>' +
-      '<optgroup label="' + esc(t('groupTesters')) + '">' + testers.map(opt).join('') + '</optgroup>' +
+      Object.keys(byStore).map(function (lid) { return '<optgroup label="' + esc(t('crew') + '・' + locName(lid)) + '">' + byStore[lid].map(opt).join('') + '</optgroup>'; }).join('') +
       '</select>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="login">' + esc(t('enter')) + '</button>' +
       '</section>';
@@ -165,7 +223,8 @@
   function periodLabel(p) { return p.unit === 'month' ? ymLabel(p.start.slice(0, 7)) : fmtDate(p.start) + '〜' + fmtDate(p.end); }
   function unitLabel(u) { return t({ week: 'unitWeek', '2week': 'unit2Week', month: 'unitMonth' }[u]); }
   // 締切を過ぎていなければ入力できる
-  function periodEditable(locId, p) { return S.today <= St.deadlineOf(S, locId, p); }
+  // 締切の時刻まで（または管理者が期限後の提出を許可したとき）入力できる
+  function periodEditable(me, p) { return St.canSubmit(S, me, p); }
   // 表示中の期間を、店舗の募集単位に合わせる（管理者が単位を変えたときも追従する）
   function empPeriod(me) {
     var unit = St.locationById(S, me.homeLocationId).wishUnit;
@@ -187,17 +246,28 @@
     return 'gray';
   }
 
+  // ヘルプ募集のお知らせには「応募する」を付ける（募集期限まで）
+  function helpReply(me, m) {
+    if (m.type !== 'help' || !m.meta || !m.meta.helpId) return '';
+    var r = (S.helpRequests || []).filter(function (x) { return x.id === m.meta.helpId; })[0];
+    if (!r) return '';
+    if ((r.helpers || []).some(function (h) { return h.uid === me.id; })) return '<p class="ok-line small">' + esc(t('helpYouAssigned')) + '</p>';
+    if (!helpRecruiting(r)) return '<p class="muted small">' + esc(t('helpDeadlinePassed', fmtDL(helpDeadline(r)))) + '</p>';
+    var mine = (r.volunteers || []).some(function (v) { return v.uid === me.id && v.status === 'pending'; });
+    return '<p class="small">⏰ ' + esc(t('helpDeadlineAt', fmtDL(helpDeadline(r)))) + '</p><div class="btn-row tight">' + (mine ?
+      '<span class="tag tag-fixed">' + esc(t('helpVolunteered')) + '</span><button type="button" class="btn btn-sm btn-ghost" data-act="hvolcancel" data-id="' + r.id + '">' + esc(t('helpVolunteerCancel')) + '</button>' :
+      '<button type="button" class="btn btn-sm btn-primary" data-act="hvol" data-id="' + r.id + '">🙋 ' + esc(t('helpVolunteer')) + '</button>') + '</div>';
+  }
   function employeeView(me) {
     var tabs = [['wish', 'tabWish'], ['mine', 'tabMine'], ['store', 'tabStore'], ['settings', 'tabSettings']];
     var unread = (S.messages || []).filter(function (m) { return m.to.indexOf(me.id) >= 0 && !(m.readBy || {})[me.id]; });
-    var html = '<nav class="seg seg-4" aria-label="' + esc(t('menu')) + '">' + tabs.map(function (x) {
-      var on = ui.emp.tab === x[0];
-      var badge = x[0] === 'settings' && unread.length ? '<span class="badge-n" aria-label="' + esc(t('unreadN', unread.length)) + '">' + unread.length + '</span>' : '';
-      return '<button type="button" class="seg-btn' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="etab" data-v="' + x[0] + '">' + esc(t(x[1])) + badge + '</button>';
-    }).join('') + '</nav>';
+    var ic = { wish: 'wish', mine: 'mine', store: 'store', settings: 'settings' };
+    var html = '<div class="nav-wrap">' + iconNav(tabs.map(function (x) {
+      return { id: x[0], icon: ic[x[0]], label: t(x[1]), badge: x[0] === 'settings' && unread.length ? unread.length : 0 };
+    }), 'etab', ui.emp.tab, t('menu')) + '</div>';
     // 管理者からのお知らせ（未読）はどの画面でも上に出す
     unread.forEach(function (m) {
-      html += '<div class="notice" role="status"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDate(m.at.slice(0, 10)))) + '</p><p class="notice-text">' + esc(m.text) + '</p>' +
+      html += '<div class="notice" role="status"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDT(m.at))) + '</p><p class="notice-text">' + esc(m.text) + '</p>' + helpReply(me, m) +
         '<button type="button" class="btn btn-sm" data-act="msgread" data-id="' + m.id + '">' + esc(t('markRead')) + '</button></div>';
     });
     if (ui.emp.tab === 'wish') html += wishView(me);
@@ -251,14 +321,28 @@
   function wishView(me) {
     var p = empPeriod(me);
     var loc = me.homeLocationId;
-    var editable = periodEditable(loc, p);
+    var editable = periodEditable(me, p);
     var sub = St.submissionFor(S, me.id, p);
     var deadline = St.deadlineOf(S, loc, p);
-    var html = '<section class="card"><div class="row-between"><h1 class="h1">' + esc(t('myPeriod', periodLabel(p))) + '</h1>';
-    var state = sub && sub.submittedAt ? (sub.dirty ? 'dirty' : 'done') : 'none';
-    html += '<span class="pill ' + (state === 'done' ? 'pill-ok' : 'pill-warn') + '">' + esc(state === 'done' ? t('submitted') : state === 'dirty' ? t('draftChanged') : t('notSubmitted')) + '</span></div>';
-    html += '<p class="muted">' + esc(t('unitIs', unitLabel(p.unit)) + '・' + t('deadline', fmtDate(deadline))) + (sub && sub.submittedAt ? '・' + esc(t('submittedAt', fmtDate(sub.submittedAt))) : '') + '</p>';
-    if (!editable) html += '<p class="note">' + esc(p.end >= S.today && p.start > S.today ? t('afterDeadline') : t('readOnlyMonth')) + '</p>';
+    var closed = St.isClosed(S, loc, p);
+    var late = closed && St.lateAllowed(S, loc, p, me.id);
+    // 提出期限は常に上に出す（時刻まで。24:00 は「その日の 24:00 まで」）
+    var html = '<div class="deadline-bar' + (closed ? ' is-closed' : '') + '" role="status"><span class="dl-icon" aria-hidden="true">⏰</span><span class="dl-main"><strong>' +
+      esc(closed ? t('deadlineEnded') : t('deadlineUntil', fmtDL(deadline))) + '</strong>' +
+      (closed ? '<span class="small">' + esc(late ? t('lateAllowedNote') : t('deadlineWas', fmtDL(deadline))) + '</span>' : '') +
+      '<span class="small">' + esc(t('publishPlanAt', fmtDT(St.publishPlanOf(S, loc, p)))) + '</span></span></div>';
+    // 締切を過ぎて未提出の期間（まだ始まっていない分）があれば知らせる
+    var open = St.openPeriod(S, loc);
+    for (var q = E.shiftPeriod(open, -1), g = 0; g < 6 && q.start > S.today; q = E.shiftPeriod(q, -1), g++) {
+      if (q.id === p.id || St.submissionStatus(S, me, q) !== 'late') continue;
+      html += '<div class="notice"><p class="notice-text">' + esc(t('lateNotice', periodLabel(q), fmtDL(St.deadlineOf(S, loc, q)))) + (St.lateAllowed(S, loc, q, me.id) ? ' ' + esc(t('lateAllowedNote')) : '') + '</p>' +
+        '<button type="button" class="btn btn-sm" data-act="periodgo" data-v="' + q.start + '">' + esc(t('openThisPeriod')) + '</button></div>';
+    }
+    html += '<section class="card"><div class="row-between"><h1 class="h1">' + esc(t('myPeriod', periodLabel(p))) + '</h1>';
+    var state = sub && sub.submittedAt ? (sub.dirty ? 'dirty' : 'done') : closed ? 'late' : 'none';
+    html += '<span class="pill ' + (state === 'done' ? 'pill-ok' : 'pill-warn') + '">' + esc(state === 'done' ? t('submitted') : state === 'dirty' ? t('draftChanged') : state === 'late' ? t('stLate') : t('notSubmitted')) + '</span></div>';
+    html += '<p class="muted small">' + esc(t('unitIs', unitLabel(p.unit))) + (sub && sub.submittedAt ? '・' + esc(t('submittedAt', fmtDT(sub.submittedAt))) : '') + '</p>';
+    if (!editable) html += '<p class="note">' + esc(closed && p.start > S.today ? t('afterDeadline') : t('readOnlyMonth')) + '</p>';
     if (editable) html += palette(me);
     html += wishCalendar(me, p, editable);
     if (editable) html += bulkTools(me);
@@ -459,8 +543,8 @@
     if (!msgs.length) html += '<p class="muted">' + esc(t('noNotices')) + '</p>';
     msgs.forEach(function (m) {
       var read = (m.readBy || {})[me.id];
-      html += '<div class="shift-card' + (read ? '' : ' unread') + '"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDate(m.at.slice(0, 10)))) + (read ? '' : ' <span class="tag tag-draft">' + esc(t('unread')) + '</span>') + '</p>' +
-        '<p class="notice-text">' + esc(m.text) + '</p>' + (read ? '' : '<button type="button" class="btn btn-sm" data-act="msgread" data-id="' + m.id + '">' + esc(t('markRead')) + '</button>') + '</div>';
+      html += '<div class="shift-card' + (read ? '' : ' unread') + '"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDT(m.at))) + (read ? '' : ' <span class="tag tag-draft">' + esc(t('unread')) + '</span>') + '</p>' +
+        '<p class="notice-text">' + esc(m.text) + '</p>' + helpReply(me, m) + (read ? '' : '<button type="button" class="btn btn-sm" data-act="msgread" data-id="' + m.id + '">' + esc(t('markRead')) + '</button>') + '</div>';
     });
     html += '</section>';
 
@@ -715,6 +799,10 @@
   function myLocations(me) { return St.activeLocations(S).filter(function (l) { return me.locationIds.indexOf(l.id) >= 0; }); }
   // 店舗の選択（1店舗だけの店長には店名だけを出す）
   function storePicker(locs) {
+    // 店舗の切り替えはメニューの下に1つだけ置く（各画面には出さない）
+    void locs;
+    return '';
+    // eslint-disable-next-line no-unreachable
     if (locs.length === 1) return '<strong class="store-name">' + esc(locName(locs[0].id)) + '</strong>';
     // ブロックごとにまとめる
     var groups = {};
@@ -733,18 +821,7 @@
     var locs = myLocations(me);
     if (!ui.adm.loc || me.locationIds.indexOf(ui.adm.loc) < 0) ui.adm.loc = locs[0].id;
     if (!ui.adm.date) ui.adm.date = S.today;
-    // 店長（1店舗だけ）には店舗横断を出さない
-    var nTasks = tasksFor(me).length;
-    var tabs = [['tasks', 'tabTasks', nTasks], ['make', 'tabMake'], ['shifts', 'tabShifts'], ['subs', 'tabSubmissions'], ['help', 'tabHelp']];
-    if (locs.length > 1) tabs.push(['overview', 'tabOverview']);
-    if (canDo('templates')) tabs.push(['tpl', 'tabTemplates']);
-    tabs.push(['staff', 'tabStaff']);
-    if (me.role === 'corp') tabs.push(['stores', 'tabStores'], ['roles', 'tabRoles'], ['stamps', 'tabStamps']);
-    tabs.push(['hist', 'tabHistory']);
-    var html = '<nav class="tabs" aria-label="' + esc(t('menu')) + '">' + tabs.map(function (x) {
-      var on = ui.adm.tab === x[0];
-      return '<button type="button" class="tab' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="tab" data-v="' + x[0] + '">' + esc(t(x[1])) + '</button>';
-    }).join('') + '</nav>';
+    var html = adminNav(me, locs);
     if (ui.adm.tab === 'tasks') html += tasksView(me);
     else if (ui.adm.tab === 'make') html += makeView(me, locs);
     else if (ui.adm.tab === 'shifts') html += shiftsView(me, locs);
@@ -755,8 +832,70 @@
     else if (ui.adm.tab === 'overview') html += overview(locs);
     else if (ui.adm.tab === 'tpl') html += tplEditor(me, locs);
     else if (ui.adm.tab === 'stamps') html += stampSettings();
+    else if (ui.adm.tab === 'notify') html += notifySettings();
+    else if (ui.adm.tab === 'testdata') html += testDataView();
     else if (ui.adm.tab === 'subs') html += submissions(me);
     else html += history();
+    return html;
+  }
+
+  /*
+   * 管理者のメニュー
+   *   よく使う: タスク／シフト（作成・表）／提出・連絡／ヘルプ
+   *   たまに使う: 「その他」から縦に開く（店舗・人・設定・記録にまとめる）
+   *   店舗の切り替えはメニューのすぐ下（どの画面からでも1タップ）
+   */
+  function moreItems(me, locs) {
+    var groups = [];
+    var st = [];
+    if (locs.length > 1) st.push({ id: 'overview', icon: 'overview', label: t('tabOverview') });
+    if (me.role === 'corp') st.push({ id: 'stores', icon: 'store', label: t('tabStores') });
+    if (canDo('templates')) st.push({ id: 'tpl', icon: 'tpl', label: t('tabTemplates') });
+    if (st.length) groups.push({ label: t('grpStores'), items: st });
+    var people = [{ id: 'staff', icon: 'staff', label: t('tabStaff') }];
+    if (me.role === 'corp') people.push({ id: 'roles', icon: 'roles', label: t('tabRoles') });
+    groups.push({ label: t('grpPeople'), items: people });
+    if (me.role === 'corp') {
+      var set = [{ id: 'stamps', icon: 'stamps', label: t('tabStamps') }, { id: 'notify', icon: 'notify', label: t('tabNotify') }];
+      if (St.isTestEnv()) set.push({ id: 'testdata', icon: 'testdata', label: t('tabTestData') });
+      groups.push({ label: t('grpSettings'), items: set });
+    }
+    groups.push({ label: t('grpRecords'), items: [{ id: 'hist', icon: 'hist', label: t('tabHistory') }] });
+    return groups;
+  }
+  function adminNav(me, locs) {
+    var tab = ui.adm.tab;
+    var groups = moreItems(me, locs);
+    var moreIds = [];
+    groups.forEach(function (g) { g.items.forEach(function (x) { moreIds.push(x.id); }); });
+    var inMore = moreIds.indexOf(tab) >= 0;
+    var curMore = null;
+    groups.forEach(function (g) { g.items.forEach(function (x) { if (x.id === tab) curMore = x; }); });
+    var items = [
+      { id: 'tasks', icon: 'tasks', label: t('tabTasks'), badge: tasksFor(me).length },
+      { id: 'make', icon: 'shift', label: t('navShift'), on: tab === 'make' || tab === 'shifts' },
+      { id: 'subs', icon: 'send', label: t('navSubs') },
+      { id: 'help', icon: 'help', label: t('tabHelp'), badge: me.role === 'corp' ? (S.helpRequests || []).filter(helpOpen).length : 0 },
+      { id: 'more', icon: curMore ? curMore.icon : 'more', label: curMore ? curMore.label : t('navMore'), act: 'more', on: inMore || ui.adm.moreOpen, expanded: !!ui.adm.moreOpen }
+    ];
+    var html = '<div class="nav-wrap">' + iconNav(items, 'tab', tab, t('menu'));
+    if (ui.adm.moreOpen) {
+      html += '<div class="more-menu" role="menu">' + groups.map(function (g) {
+        return '<p class="more-group">' + esc(g.label) + '</p>' + g.items.map(function (x) {
+          return '<button type="button" role="menuitem" class="more-item' + (x.id === tab ? ' on' : '') + '" data-act="tab" data-v="' + x.id + '">' + icon(x.icon) + '<span>' + esc(x.label) + '</span></button>';
+        }).join('');
+      }).join('') + '</div>';
+    }
+    // 店舗の切り替え（ブロックごとにまとめる）
+    html += '<div class="store-switch">' + icon('store') + (locs.length === 1 ? '<strong>' + esc(locName(locs[0].id)) + '</strong>' : (function () {
+      var groupsB = {};
+      locs.forEach(function (l) { var b = blockLabel(l); (groupsB[b] = groupsB[b] || []).push(l); });
+      return '<label class="sr-only" for="storesel">' + esc(t('store')) + '</label><select id="storesel" class="sel sel-sm" data-act="loc">' + Object.keys(groupsB).map(function (b) {
+        return '<optgroup label="' + esc(b) + '">' + groupsB[b].map(function (l) { return '<option value="' + l.id + '"' + (l.id === ui.adm.loc ? ' selected' : '') + '>' + esc(locName(l.id)) + '</option>'; }).join('') + '</optgroup>';
+      }).join('') + '</select>';
+    })()) + '</div></div>';
+    // シフトは「作成」と「表」を切り替える
+    if (tab === 'make' || tab === 'shifts') html += '<div class="seg seg-2 sub-seg">' + chip(tab === 'make', 'tab', 'make', icon('tasks') + esc(t('tabMake'))) + chip(tab === 'shifts', 'tab', 'shifts', icon('shift') + esc(t('tabShifts'))) + '</div>';
     return html;
   }
 
@@ -1208,7 +1347,7 @@
     // 1. 希望の集まり具合
     html += '<section class="card"><h2 class="h2"><span class="step">1</span>' + esc(t('mkCollect')) + '</h2>' +
       '<p class="big">' + esc(t('submittedCount', done.length, staff.length)) + '</p>' +
-      '<p class="muted">' + esc(t('deadline', fmtDate(deadline))) + (S.today > deadline ? '（' + esc(t('closed')) + '）' : '') + '</p>' +
+      '<p class="muted">' + esc(t('deadline', fmtDL(deadline, true))) + (St.isClosed(S, loc, p) ? '（' + esc(t('closed')) + '）' : '') + '</p>' +
       (done.length < staff.length ? '<button type="button" class="btn" data-act="goremind">' + esc(t('mkRemind', staff.length - done.length)) + '</button>' : '<p class="ok-line">' + esc(t('everyoneSubmitted')) + '</p>') + '</section>';
 
     // 固定シフト（先に入れる）
@@ -1379,106 +1518,247 @@
   }
 
   // ---------- スタッフ（所属の変更は管理者だけ） ----------
+  /*
+   * スタッフ: 店舗 → クルー の順にたどる（縦に長くならないように）
+   *   1. 店舗のカード（人数・勤務不可曜日の人・ヘルプお断り・固定シフトの申請）
+   *   2. 店舗を選ぶと、その店舗のクルーだけを1行ずつ。押した人だけ編集欄を開く
+   */
   function staffView(me, locs) {
-    var staff = S.users.filter(function (u) { return u.role === 'employee' && me.locationIds.indexOf(u.homeLocationId) >= 0; });
-    var counts = {};
-    S.locations.forEach(function (l) { counts[l.id] = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === l.id; }).length; });
     var dr = ui.adm.staffDraft = ui.adm.staffDraft || {};
-    var filter = ui.adm.staffLoc && me.locationIds.indexOf(ui.adm.staffLoc) >= 0 ? ui.adm.staffLoc : 'all';
-    var list = staff.filter(function (u) { return filter === 'all' || u.homeLocationId === filter; });
     var changed = Object.keys(dr).filter(function (id) {
       var u = userById(id);
-      return dr[id].home !== u.homeLocationId || JSON.stringify(dr[id].support.slice().sort()) !== JSON.stringify(u.supportLocationIds.slice().sort());
+      return u && (dr[id].home !== u.homeLocationId || JSON.stringify(dr[id].support.slice().sort()) !== JSON.stringify(u.supportLocationIds.slice().sort()));
     });
-    var html = '<section class="card"><h1 class="h1">' + esc(t('tabStaff')) + '</h1><p class="muted small">' + esc(t('staffHelp')) + '</p>' +
-      '<p class="small">' + locs.map(function (l) { return esc(locName(l.id) + ' ' + t('peopleShort', counts[l.id])); }).join('　') + '</p>' +
-      (locs.length > 1 ? '<div class="chips">' + chip(filter === 'all', 'stafffilter', 'all', esc(t('allStores'))) + locs.map(function (l) { return chip(filter === l.id, 'stafffilter', l.id, esc(locName(l.id))); }).join('') + '</div>' : '');
-    // 固定シフトの申請（スタッフ本人から）
-    var pend = staff.filter(function (u) { var f = (S.profiles[u.id] || {}).fixedRequest; return f && f.status === 'pending'; });
-    if (pend.length) {
-      html += '<div class="sub-panel" id="fixedreq"><p class="lbl">📌 ' + esc(t('fixedReqTitle', pend.length)) + '</p><ul class="list">' + pend.map(function (u) {
-        var f = S.profiles[u.id].fixedRequest;
-        return '<li class="req"><span class="li-name">' + esc(u.name) + '</span> <span class="tnum">' + esc(fixedText(f)) + '</span>' + (f.note ? '<p class="req-text">' + esc(f.note) + '</p>' : '') +
-          '<div class="btn-row tight"><button type="button" class="btn btn-sm btn-primary" data-act="fxapprove"' + permDis('fixedApprove') + ' data-uid="' + u.id + '">' + esc(t('fixedApprove')) + '</button>' +
-          '<button type="button" class="btn btn-sm btn-ghost" data-act="fxreject" data-uid="' + u.id + '">' + esc(t('fixedReject')) + '</button></div></li>';
-      }).join('') + '</ul></div>';
+    var sel0 = ui.adm.staffLoc && (me.locationIds.indexOf(ui.adm.staffLoc) >= 0 || ui.adm.staffLoc === 'inactive') ? ui.adm.staffLoc : (locs.length === 1 ? locs[0].id : null);
+    var crewOf = function (locId) { return S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === locId; }); };
+    var html = '';
+    if (!sel0) {
+      html += '<section class="card"><h1 class="h1">' + esc(t('tabStaff')) + '</h1><p class="muted small">' + esc(t('staffPickStore')) + '</p><div class="store-cards">';
+      locs.forEach(function (l) {
+        var crew = crewOf(l.id);
+        var ng = crew.filter(function (u) { return ((S.profiles[u.id] || {}).ngDays || []).length; }).length;
+        var noHelp = crew.filter(function (u) { return (S.profiles[u.id] || {}).helpPref === 'no'; }).length;
+        var req = crew.filter(function (u) { var f = (S.profiles[u.id] || {}).fixedRequest; return f && f.status === 'pending'; }).length;
+        html += '<button type="button" class="store-card" data-act="staffstore" data-v="' + l.id + '">' + icon('store') +
+          '<span class="sc-main"><strong>' + esc(locName(l.id)) + '</strong><span class="small muted">' + esc(t('crewCount', crew.length)) + '</span></span>' +
+          '<span class="sc-badges">' + (req ? '<span class="tag tag-draft">📌' + req + '</span>' : '') + (ng ? '<span class="tag tag-ng">❌' + ng + '</span>' : '') + (noHelp ? '<span class="tag">' + esc(t('noHelpShort', noHelp)) + '</span>' : '') + '</span>' +
+          icon('chevron', 'ico-right') + '</button>';
+      });
+      // 無効の店舗（改訂で候補から外した店舗など）に所属しているクルー
+      var orphan = S.users.filter(function (u) { var l = St.locationById(S, u.homeLocationId); return u.role === 'employee' && l && l.active === false; });
+      if (orphan.length && me.role === 'corp') html += '<button type="button" class="store-card warn-card" data-act="staffstore" data-v="inactive">' + icon('store') + '<span class="sc-main"><strong>' + esc(t('inactiveStoreCrew')) + '</strong><span class="small">' + esc(t('crewCount', orphan.length)) + '</span></span>' + icon('chevron', 'ico-right') + '</button>';
+      html += '</div></section>';
+    } else {
+      var list = sel0 === 'inactive' ? S.users.filter(function (u) { var l = St.locationById(S, u.homeLocationId); return u.role === 'employee' && l && l.active === false; }) : crewOf(sel0);
+      html += '<section class="card"><div class="row-between">' + (locs.length > 1 ? '<button type="button" class="btn btn-sm btn-ghost" data-act="staffstore" data-v="">‹ ' + esc(t('backToStores')) + '</button>' : '') +
+        '<h1 class="h1">' + esc(sel0 === 'inactive' ? t('inactiveStoreCrew') : locName(sel0)) + '</h1><span class="muted small">' + esc(t('crewCount', list.length)) + '</span></div>';
+      // 固定シフトの申請（この店舗の分）
+      var pend = list.filter(function (u) { var f = (S.profiles[u.id] || {}).fixedRequest; return f && f.status === 'pending'; });
+      if (pend.length) {
+        html += '<div class="sub-panel" id="fixedreq"><p class="lbl">📌 ' + esc(t('fixedReqTitle', pend.length)) + '</p><ul class="list">' + pend.map(function (u) {
+          var f = S.profiles[u.id].fixedRequest;
+          return '<li class="req"><span class="li-name">' + esc(u.name) + '</span> <span class="tnum">' + esc(fixedText(f)) + '</span>' + (f.note ? '<p class="req-text">' + esc(f.note) + '</p>' : '') +
+            '<div class="btn-row tight"><button type="button" class="btn btn-sm btn-primary" data-act="fxapprove"' + permDis('fixedApprove') + ' data-uid="' + u.id + '">' + esc(t('fixedApprove')) + '</button>' +
+            '<button type="button" class="btn btn-sm btn-ghost" data-act="fxreject" data-uid="' + u.id + '">' + esc(t('fixedReject')) + '</button></div></li>';
+        }).join('') + '</ul></div>';
+      }
+      html += '<ul class="list crew-list">';
+      list.forEach(function (u) {
+        var d = dr[u.id] || { home: u.homeLocationId, support: u.supportLocationIds.slice() };
+        var prof = S.profiles[u.id] || {};
+        var open = ui.adm.staffOpen === u.id;
+        var badges = (((prof.ngDays || []).length) ? '<span class="tag tag-ng">❌' + WEEK_ORDER.filter(function (w) { return prof.ngDays.indexOf(w) >= 0; }).map(wdName).join('') + '</span>' : '') +
+          (prof.helpPref === 'no' ? '<span class="tag">' + esc(t('helpPrefNo')) + '</span>' : '') +
+          ((S.fixedPatterns || []).some(function (x) { return x.userId === u.id; }) ? '<span class="tag tag-fixedpat">📌</span>' : '') +
+          (u.supportLocationIds.length ? '<span class="tag">' + esc(t('support')) + '</span>' : '') +
+          (changed.indexOf(u.id) >= 0 ? '<span class="tag tag-draft">' + esc(t('changedShort')) + '</span>' : '');
+        html += '<li class="crew-row' + (open ? ' open' : '') + '"><button type="button" class="crew-head" aria-expanded="' + open + '" data-act="staffopen" data-v="' + u.id + '">' +
+          '<span class="crew-name"><strong>' + esc(u.name) + '</strong><span class="muted small">' + esc((u.testerId ? u.testerId + '・' : '') + t(u.position === 'hall' ? 'posHall' : 'posKitchen')) + '</span></span>' +
+          '<span class="sc-badges">' + badges + '</span>' + icon('chevron', 'ico-right' + (open ? ' rot' : '')) + '</button>';
+        if (open) {
+          html += '<div class="crew-body"><p class="muted small">' + esc(targetText(prof)) + '</p>' +
+            '<label class="lbl-inline">' + esc(t('homeStore')) + sel('', 'data-act="staffhome" data-uid="' + u.id + '"' + (canDo('staffHome') ? '' : ' disabled'), St.activeLocations(S).map(function (l) { return '<option value="' + l.id + '"' + (l.id === d.home ? ' selected' : '') + '>' + esc(locName(l.id)) + '</option>'; }).join('') + (St.locationById(S, d.home) && St.locationById(S, d.home).active === false ? '<option value="' + d.home + '" selected>' + esc(locName(d.home) + '（' + t('inactive') + '）') + '</option>' : '')) + '</label>' +
+            '<p class="lbl">' + esc(t('supportStores')) + '</p><span class="chips">' + St.activeLocations(S).filter(function (l) { return l.id !== d.home; }).map(function (l) {
+              var on = d.support.indexOf(l.id) >= 0;
+              return '<button type="button" class="chip chip-sm' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="staffsup" data-uid="' + u.id + '" data-v="' + l.id + '">' + esc(locName(l.id)) + '</button>';
+            }).join('') + '</span>' + staffExtras(u) + '</div>';
+        }
+        html += '</li>';
+      });
+      html += '</ul></section>';
     }
-    html += '<ul class="list">';
-    list.forEach(function (u) {
-      var d = dr[u.id] || { home: u.homeLocationId, support: u.supportLocationIds.slice() };
-      var isChanged = changed.indexOf(u.id) >= 0;
-      var prof = S.profiles[u.id] || {};
-      html += '<li class="staff-row' + (isChanged ? ' changed' : '') + '"><div class="staff-main"><strong>' + esc(u.name) + '</strong><span class="muted small">' + esc(targetText(prof)) + '</span></div>' +
-        '<label class="lbl-inline">' + esc(t('homeStore')) + sel('', 'data-act="staffhome" data-uid="' + u.id + '"' + (canDo('staffHome') ? '' : ' disabled'), St.activeLocations(S).map(function (l) { return '<option value="' + l.id + '"' + (l.id === d.home ? ' selected' : '') + '>' + esc(locName(l.id)) + '</option>'; }).join('')) + '</label>' +
-        '<span class="chips">' + St.activeLocations(S).filter(function (l) { return l.id !== d.home; }).map(function (l) {
-          var on = d.support.indexOf(l.id) >= 0;
-          return '<button type="button" class="chip chip-sm' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="staffsup" data-uid="' + u.id + '" data-v="' + l.id + '">' + esc(t('supportAt', locName(l.id))) + '</button>';
-        }).join('') + '</span>' + staffExtras(u) + '</li>';
-    });
-    html += '</ul></section>';
-    html += '<section class="card"><p class="' + (changed.length ? 'warn' : 'muted') + '">' + esc(changed.length ? t('staffDirty', changed.length) : t('tplClean')) + '</p>' +
-      (changed.length ? '<p class="muted small">' + esc(t('staffApplyNote')) + '</p>' : '') +
-      '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="staffapply"' + (changed.length ? '' : ' disabled') + '>' + esc(t('apply')) + '</button>' +
-      '<button type="button" class="btn btn-ghost" data-act="staffrevert"' + (changed.length ? '' : ' disabled') + '>' + esc(t('tplRevert')) + '</button></div></section>';
+    if (changed.length) {
+      // 変更があるときだけ、下に「反映」を出す
+      html += '<div class="apply-bar"><span class="warn">' + esc(t('staffDirty', changed.length)) + '</span><span class="btn-row tight">' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-act="staffrevert">' + esc(t('tplRevert')) + '</button>' +
+        '<button type="button" class="btn btn-sm btn-primary" data-act="staffapply">' + esc(t('apply')) + '</button></span></div>';
+    }
     return html;
   }
 
-  // ---------- 提出状況・未提出者へのメッセージ ----------
+
+  // ---------- 日時の選択（カレンダー＋時刻ホイール。24:00 を選べる） ----------
+  /*
+   * ui.dt[key] = { date, h, m }。h=24 は「その日の 24:00」（保存は翌日 0:00）
+   * ホイールはスクロールで選ぶ（指で回す）。押しても選べる。画面全体は描き直さない
+   */
+  function dtInit(key, iso) {
+    ui.dt = ui.dt || {};
+    if (!ui.dt[key] || ui.dt[key].src !== iso) {
+      var p = E.deadlineParts(iso);
+      ui.dt[key] = { src: iso, date: p.date, h: Math.floor(p.minutes / 60), m: p.minutes % 60 };
+    }
+    return ui.dt[key];
+  }
+  function dtIso(key) { var v = ui.dt[key]; return E.jstAt(v.date, v.h * 60 + (v.h === 24 ? 0 : v.m)); }
+  function dtLabel(key) { var v = ui.dt[key]; return fmtDate(v.date, { year: 'numeric' }) + ' ' + (v.h < 10 ? '0' : '') + v.h + ':' + (v.h === 24 ? '00' : (v.m < 10 ? '0' : '') + v.m); }
+  function dtPicker(key, iso, opts) {
+    var v = dtInit(key, iso);
+    opts = opts || {};
+    function wheel(part, max, cur) {
+      var items = '';
+      for (var n = 0; n <= max; n++) items += '<button type="button" class="wi' + (n === cur ? ' on' : '') + '" data-act="dtpick" data-k="' + key + '" data-part="' + part + '" data-v="' + n + '" aria-pressed="' + (n === cur) + '">' + (n < 10 ? '0' : '') + n + '</button>';
+      return '<div class="wheel' + (part === 'm' && v.h === 24 ? ' is-off' : '') + '" data-wheel="' + part + '" data-k="' + key + '" role="listbox" aria-label="' + esc(part === 'h' ? t('hourLabel') : t('minuteLabel')) + '"><div class="wheel-pad"></div>' + items + '<div class="wheel-pad"></div></div>';
+    }
+    return '<div class="dtp" data-k="' + key + '">' +
+      '<label class="lbl-inline">' + icon('shift') + '<input class="inp inp-date" type="date" data-act="dtdate" data-k="' + key + '" value="' + esc(v.date) + '"' + (opts.min ? ' min="' + esc(opts.min) + '"' : '') + ' aria-label="' + esc(t('date')) + '"></label>' +
+      '<div class="wheels">' + wheel('h', 24, v.h) + '<span class="wheel-colon" aria-hidden="true">:</span>' + wheel('m', 59, v.m) + '</div>' +
+      '<p class="dtp-preview" data-preview="' + key + '">' + esc(dtLabel(key)) + (v.h === 24 ? '<span class="muted small">（' + esc(t('h24Note')) + '）</span>' : '') + '</p></div>';
+  }
+  // ホイールを選んでいる値の位置まで動かし、スクロールが止まったら値を読む
+  function initWheels() {
+    Array.prototype.forEach.call(root.querySelectorAll('.wheel'), function (w) {
+      var key = w.getAttribute('data-k');
+      var part = w.getAttribute('data-wheel');
+      var on = w.querySelector('.wi.on');
+      var itemH = on ? on.offsetHeight : 36;
+      if (on) w.scrollTop = on.offsetTop - w.clientHeight / 2 + itemH / 2;
+      var timer = null;
+      w.addEventListener('scroll', function () {
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          var items = w.querySelectorAll('.wi');
+          var mid = w.scrollTop + w.clientHeight / 2;
+          var best = 0;
+          Array.prototype.forEach.call(items, function (it, i) { if (Math.abs(it.offsetTop + it.offsetHeight / 2 - mid) < Math.abs(items[best].offsetTop + items[best].offsetHeight / 2 - mid)) best = i; });
+          setDt(key, part, best);
+        }, 120);
+      });
+    });
+  }
+  function setDt(key, part, n) {
+    var v = ui.dt[key];
+    if (!v) return;
+    v[part] = n;
+    if (v.h === 24) v.m = 0;
+    // 表示だけ更新する（描き直さない）
+    Array.prototype.forEach.call(root.querySelectorAll('.wheel[data-k="' + key + '"]'), function (w) {
+      var pt = w.getAttribute('data-wheel');
+      w.classList.toggle('is-off', pt === 'm' && v.h === 24);
+      Array.prototype.forEach.call(w.querySelectorAll('.wi'), function (it) { var on = Number(it.getAttribute('data-v')) === v[pt]; it.classList.toggle('on', on); it.setAttribute('aria-pressed', on); });
+    });
+    var pv = root.querySelector('[data-preview="' + key + '"]');
+    if (pv) pv.innerHTML = esc(dtLabel(key)) + (v.h === 24 ? '<span class="muted small">（' + esc(t('h24Note')) + '）</span>' : '');
+  }
+
+  // ---------- 提出・連絡（提出状況・催促・一斉通知・期限） ----------
+  function cooldownNote(st) {
+    if (!st.blocked.length) return '';
+    if (!st.send.length) return '<p class="cooldown">⏳ ' + esc(st.nextAt ? t('cooldownAll', fmtDT(new Date(st.nextAt).toISOString())) : t('cooldownSameVersion')) + '</p>';
+    return '<p class="cooldown small">⏳ ' + esc(t('cooldownSome', st.blocked.length, st.nextAt ? fmtDT(new Date(st.nextAt).toISOString()) : '')) + '</p>';
+  }
   function submissions(me) {
-    var locs = myLocations(me);
-    var loc = ui.adm.subLoc && me.locationIds.indexOf(ui.adm.subLoc) >= 0 ? ui.adm.subLoc : ui.adm.loc;
-    ui.adm.subLoc = loc;
+    var loc = ui.adm.loc;
     var open = St.openPeriod(S, loc);
-    var p = ui.adm.subPeriod && ui.adm.subPeriod.unit === open.unit ? ui.adm.subPeriod : open;
+    var p = ui.adm.subPeriod && ui.adm.subPeriod.unit === open.unit && ui.adm.subPeriodLoc === loc ? ui.adm.subPeriod : open;
     ui.adm.subPeriod = p;
+    ui.adm.subPeriodLoc = loc;
     var deadline = St.deadlineOf(S, loc, p);
+    var closed = St.isClosed(S, loc, p);
     var staff = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === loc; });
-    var done = staff.filter(function (u) { var s = St.submissionFor(S, u.id, p); return s && s.submittedAt; });
-    var missing = staff.filter(function (u) { return done.indexOf(u) < 0; });
+    var stat = {};
+    staff.forEach(function (u) { stat[u.id] = St.submissionStatus(S, u, p); });
+    var done = staff.filter(function (u) { return stat[u.id] === 'submitted'; });
+    var missing = staff.filter(function (u) { return stat[u.id] !== 'submitted'; });
     var picks = ui.adm.remindPick;
     if (!picks || picks.key !== loc + p.id) picks = ui.adm.remindPick = { key: loc + p.id, ids: missing.map(function (u) { return u.id; }) };
-    if (ui.adm.remindText == null || ui.adm.remindKey !== loc + p.id) { ui.adm.remindText = t('remindTemplate', periodLabel(p), fmtDate(deadline)); ui.adm.remindKey = loc + p.id; }
+    if (ui.adm.remindText == null || ui.adm.remindKey !== loc + p.id) { ui.adm.remindText = t('remindTemplate', periodLabel(p), fmtDL(deadline)); ui.adm.remindKey = loc + p.id; }
+    var la = (S.lateAllow || {})[loc + '|' + p.id] || { all: false, uids: [] };
 
-    var html = '<section class="card"><div class="row-between"><h1 class="h1">' + esc(t('tabSubmissions')) + '</h1>' +
-      (locs.length > 1 ? sel('', 'data-act="subloc" aria-label="' + esc(t('store')) + '"', locs.map(function (l) { return '<option value="' + l.id + '"' + (l.id === loc ? ' selected' : '') + '>' + esc(locName(l.id)) + '</option>'; }).join('')) : '') + '</div>' +
-      navRow('subperiod', periodLabel(p)) +
-      '<p class="big">' + esc(t('submittedCount', done.length, staff.length)) + '</p>' +
-      '<p class="muted">' + esc(t('unitIs', unitLabel(p.unit)) + '・' + t('deadline', fmtDate(deadline))) + (p.id === open.id ? '（' + esc(t('openNow')) + '）' : '') + '</p>';
+    var html = '<section class="card"><h1 class="h1">' + icon('send') + ' ' + esc(t('navSubs')) + '</h1>' + navRow('subperiod', periodLabel(p)) +
+      '<div class="sub-summary"><p class="big">' + esc(t('submittedCount', done.length, staff.length)) + '</p>' +
+      '<div class="deadline-bar' + (closed ? ' is-closed' : '') + '"><span class="dl-icon" aria-hidden="true">⏰</span><span class="dl-main"><strong>' + esc(closed ? t('deadlineEndedAt', fmtDL(deadline, true)) : t('deadlineUntil', fmtDL(deadline, true))) + '</strong>' +
+      '<span class="small">' + esc(t('unitIs', unitLabel(p.unit)) + '・' + t('publishPlanAt', fmtDT(St.publishPlanOf(S, loc, p), true))) + '</span></span>' +
+      (canDo('periodUnit') ? '<button type="button" class="btn btn-sm" data-act="dlopen" aria-expanded="' + !!ui.adm.dlOpen + '">' + esc(t('dlChange')) + '</button>' : '') + '</div></div>';
+    // 期限の変更・延長・期限後の提出の許可
+    if (ui.adm.dlOpen && canDo('periodUnit')) {
+      html += '<div class="sub-panel"><p class="lbl">' + esc(t('dlChangeTitle', periodLabel(p))) + '</p>' + dtPicker('dl:' + loc + p.id, deadline, { min: S.today }) +
+        '<div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-act="dlsave">' + esc(t('apply')) + '</button>' +
+        '<button type="button" class="btn btn-sm" data-act="dlext" data-v="24">' + esc(t('dlExtend1d')) + '</button>' +
+        '<button type="button" class="btn btn-sm" data-act="dlext" data-v="3">' + esc(t('dlExtend3h')) + '</button>' +
+        ((S.periodDeadlines || {})[loc + '|' + p.id] ? '<button type="button" class="btn btn-sm btn-ghost" data-act="dlreset">' + esc(t('dlReset')) + '</button>' : '') + '</div>' +
+        '<div class="set-row"><span class="set-main"><strong>' + esc(t('lateAllowAll')) + '</strong><span class="muted small">' + esc(t('lateAllowHelp')) + '</span></span>' + switchBtn(!!la.all, 'lateall', '1', t('lateAllowAll')) + '</div></div>';
+    }
 
-    html += '<h2 class="h2">' + esc(t('notSubmittedList')) + '</h2>';
+    // 未提出・期限超過の人（催促）
+    html += '<h2 class="h2">' + esc(t('notSubmittedList')) + '（' + missing.length + '）</h2>';
     if (!missing.length) html += '<p class="ok-line">' + esc(t('everyoneSubmitted')) + '</p>';
     else {
+      var req = { type: 'remind', loc: loc, caseKey: p.id, to: picks.ids };
+      var cs = St.cooldownStatus(S, req);
       html += '<div class="btn-row tight"><button type="button" class="btn btn-sm btn-ghost" data-act="remindall">' + esc(t('selectAll')) + '</button><button type="button" class="btn btn-sm btn-ghost" data-act="remindnone">' + esc(t('selectNone')) + '</button></div><ul class="list">' + missing.map(function (u) {
         var on = picks.ids.indexOf(u.id) >= 0;
-        var last = (S.messages || []).filter(function (m) { return m.to.indexOf(u.id) >= 0 && m.periodId === p.id; })[0];
+        var one = St.cooldownStatus(S, { type: 'remind', loc: loc, caseKey: p.id, to: [u.id] });
+        var lastLog = (S.notifyLog || []).filter(function (e) { return e.type === 'remind' && e.loc === loc && e.caseKey === p.id && e.uid === u.id; }).sort(function (x, y) { return y.at - x.at; })[0];
+        var allowed = la.all || (la.uids || []).indexOf(u.id) >= 0;
         return '<li><label class="check"><input type="checkbox" data-act="remindpick" data-uid="' + u.id + '"' + (on ? ' checked' : '') + '> <span class="li-name">' + esc(u.name) + '</span></label>' +
-          (last ? '<span class="muted small">' + esc(t('remindedAt', fmtDate(last.at.slice(0, 10)))) + '</span>' : '') + '</li>';
+          '<span class="tag ' + (stat[u.id] === 'late' ? 'tag-ng' : 'tag-draft') + '">' + esc(stat[u.id] === 'late' ? t('stLate') : t('notSubmitted')) + '</span>' +
+          (lastLog ? '<span class="muted small">' + esc(t('remindedAt', fmtDT(new Date(lastLog.at).toISOString()))) + (one.blocked.length ? '・' + esc(t('nextAt', fmtDT(new Date(one.nextAt).toISOString()))) : '') + '</span>' : '') +
+          (stat[u.id] === 'late' && canDo('periodUnit') && !la.all ? '<button type="button" class="btn btn-sm ' + (allowed ? 'btn-primary' : 'btn-ghost') + '" data-act="lateone" data-uid="' + u.id + '">' + esc(allowed ? t('lateAllowed') : t('lateAllow')) + '</button>' : '') + '</li>';
       }).join('') + '</ul>';
       html += '<label class="lbl" for="remindtext">' + esc(t('remindMessage')) + '</label>' +
-        '<textarea id="remindtext" class="inp" rows="4" data-act="remindtext">' + esc(ui.adm.remindText) + '</textarea>' +
+        '<textarea id="remindtext" class="inp" rows="3" data-act="remindtext">' + esc(ui.adm.remindText) + '</textarea>' +
+        cooldownNote(cs) +
         '<p class="muted small">' + esc(t('remindNote')) + '</p>' +
-        '<button type="button" class="btn btn-primary btn-block" data-act="remindsend"' + (picks.ids.length ? '' : ' disabled') + '>' + esc(t('remindSend', picks.ids.length)) + '</button>';
+        '<button type="button" class="btn btn-primary btn-block" data-act="remindsend"' + (cs.send.length ? '' : ' disabled') + '>' + esc(cs.send.length ? t('remindSend', cs.send.length) : t('remindBlocked')) + '</button>';
     }
     html += '</section>';
 
+    // その他の一斉通知（この店舗のクルー全員）
+    var btext = ui.adm.broadcastText || '';
+    var bcs = St.cooldownStatus(S, { type: 'broadcast', loc: loc, caseKey: 'b:' + textKey(btext), to: staff.map(function (u) { return u.id; }) });
+    html += '<section class="card"><h2 class="h2">' + icon('notify') + ' ' + esc(t('broadcastTitle')) + '</h2><p class="muted small">' + esc(t('broadcastHelp', staff.length)) + '</p>' +
+      '<textarea class="inp" rows="3" data-act="broadcasttext" placeholder="' + esc(t('broadcastPh')) + '">' + esc(btext) + '</textarea>' +
+      (btext.trim() ? cooldownNote(bcs) : '') +
+      '<button type="button" class="btn btn-block" data-act="broadcastsend"' + (btext.trim() && bcs.send.length ? '' : ' disabled') + '>' + esc(t('broadcastSend', bcs.send.length)) + '</button></section>';
+
+    // 送った通知（日時つき）
     var sent = (S.messages || []).filter(function (m) { return m.locationId === loc; }).slice(0, 10);
     if (sent.length) {
-      html += '<section class="card"><h2 class="h2">' + esc(t('sentMessages')) + '</h2><ul class="list">' + sent.map(function (m) {
+      html += '<section class="card"><h2 class="h2">' + icon('hist') + ' ' + esc(t('sentMessages')) + '</h2><ul class="list">' + sent.map(function (m) {
         var read = m.to.filter(function (id) { return (m.readBy || {})[id]; }).length;
-        return '<li class="req"><span class="muted small">' + esc(fmtDate(m.at.slice(0, 10)) + '・' + m.fromName) + '</span> <span class="tag">' + esc(t('readCount', read, m.to.length)) + '</span><p class="req-text">' + esc(m.text) + '</p></li>';
+        return '<li class="req"><span class="muted small">' + esc(t('sentAtLabel', fmtDT(m.at, true)) + '・' + m.fromName) + '</span> ' + (m.type ? '<span class="tag">' + esc(t('ntype_' + m.type)) + '</span> ' : '') + '<span class="tag">' + esc(t('readCount', read, m.to.length)) + '</span><p class="req-text">' + esc(m.text) + '</p></li>';
       }).join('') + '</ul></section>';
     }
 
-    var reqs = S.requests.filter(function (r) { var u = userById(r.userId); return u && me.locationIds.indexOf(u.homeLocationId) >= 0; });
+    var reqs = S.requests.filter(function (r) { var u = userById(r.userId); return u && u.homeLocationId === loc; });
     html += '<section class="card"><h2 class="h2">' + esc(t('requests')) + '</h2>';
     if (!reqs.length) html += '<p class="muted">' + esc(t('noRequests')) + '</p>';
     else html += '<ul class="list">' + reqs.map(function (r) {
-      return '<li class="req"><span class="li-name">' + esc(userById(r.userId).name) + '</span><span class="muted small">' + esc(r.periodLabel || '') + '</span>' +
+      return '<li class="req"><span class="li-name">' + esc(userById(r.userId).name) + '</span><span class="muted small">' + esc((r.periodLabel || '') + '・' + fmtDT(r.at)) + '</span>' +
         '<p class="req-text">' + esc(r.text) + '</p>' +
         (r.done ? '<span class="tag tag-fixed">' + esc(t('done')) + '</span>' : '<button type="button" class="btn btn-sm" data-act="reqdone" data-id="' + r.id + '">' + esc(t('markDone')) + '</button>') + '</li>';
     }).join('') + '</ul>';
     return html + '</section>';
   }
+  // 同じ内容の通知を見分けるための短い鍵（空白の違いは同じとみなす）
+  function textKey(text) {
+    var k = String(text || '').replace(/\s+/g, '');
+    var hsh = 5381;
+    for (var i = 0; i < k.length; i++) hsh = ((hsh * 33) ^ k.charCodeAt(i)) >>> 0;
+    return hsh.toString(36);
+  }
+
   // ---------- ヘルプ依頼（所属店舗で埋まらないとき、ほかの店舗に頼む） ----------
   function helpFilled(r) { return (r.helpers || []).length >= r.count; }
   function helpOpen(r) { return r.status === 'open' && !helpFilled(r) && r.date >= S.today; }
@@ -1489,6 +1769,9 @@
     return '<span class="tag tag-help">' + esc(t('helpOpenN', (r.helpers || []).length, r.count)) + '</span>';
   }
   function helpWhen(r) { return fmtDate(r.date) + ' ' + rangeText(r.from, r.to); }
+  // 募集期限（クルーが応募できる期限）。期限を過ぎると自動で応募を止める（GM が直接送ることはできる）
+  function helpDeadline(r) { return r.deadlineAt || E.jstAt(r.date, r.from); }
+  function helpRecruiting(r) { return helpOpen(r) && !E.isPast(helpDeadline(r), St.now()); }
 
   /*
    * ヘルプ要請の流れ
@@ -1520,6 +1803,7 @@
       '<span class="stepper"><button type="button" class="round round-sm" data-act="hcount" data-v="-1" aria-label="−"' + (d.count <= 1 ? ' disabled' : '') + '>−</button><span class="stp-n">' + d.count + '</span>' +
       '<button type="button" class="round round-sm" data-act="hcount" data-v="1" aria-label="＋">＋</button></span><span class="muted small">' + esc(t('peopleUnit')) + '</span></div>' +
       (d.to <= d.from ? '<p class="err">' + esc(t('errRange')) + '</p>' : '') +
+      '<p class="lbl">' + esc(t('helpDeadlineLbl')) + '</p>' + dtPicker('help:' + d.loc + d.date, d.deadlineAt || E.jstAt(d.date, 0), { min: S.today }) +
       '<label class="lbl" for="hnote">' + esc(t('helpNote')) + '</label><textarea id="hnote" class="inp" rows="2" data-act="hnote" placeholder="' + esc(t('helpNotePh')) + '">' + esc(d.note) + '</textarea>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="hsend"' + (d.to > d.from ? '' : ' disabled') + '>' + esc(t('helpSendGM')) + '</button></section>';
 
@@ -1530,7 +1814,7 @@
       if (!sent.length) html += '<p class="muted">' + esc(t('helpNone')) + '</p>';
       sent.slice(0, 30).forEach(function (r) {
         html += '<div class="shift-card help-card"><div class="row-between"><strong class="tnum">' + esc((locs.length > 1 ? locName(r.fromLoc) + '・' : '') + helpWhen(r)) + '</strong>' + helpStatus(r) + '</div>' +
-          '<p class="muted small">' + esc(t('peopleCount', r.count) + '・' + t('helpRequestedBy', r.createdBy)) + '</p>' +
+          '<p class="muted small">' + esc(t('peopleCount', r.count) + '・' + t('helpRequestedBy', r.createdBy) + '・' + t('helpDeadlineAt', fmtDL(helpDeadline(r)))) + '</p>' +
           (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
         (r.helpers || []).forEach(function (h) {
           html += '<p class="small">✓ ' + esc(userById(h.uid).name + (isGM ? '（' + locName(h.viaLoc) + '）' : '')) + '</p>';
@@ -1552,9 +1836,17 @@
       var left = r.count - (r.helpers || []).length;
       html += '<div class="shift-card help-card"><div class="row-between"><strong>' + esc(locName(r.fromLoc)) + '</strong>' + helpStatus(r) + '</div>' +
         '<p class="tnum"><strong>' + esc(helpWhen(r)) + '</strong>・' + esc(t('helpLeft', left)) + '</p>' +
-        '<p class="muted small">' + esc(t('helpRequestedBy', r.createdBy)) + '</p>' +
+        '<p class="muted small">' + esc(t('helpRequestedBy', r.createdBy) + '・' + fmtDT(r.at)) + '</p>' +
+        '<p class="small ' + (helpRecruiting(r) ? '' : 'warn') + '">⏰ ' + esc(helpRecruiting(r) ? t('helpDeadlineAt', fmtDL(helpDeadline(r))) : t('helpDeadlinePassed', fmtDL(helpDeadline(r)))) + '</p>' +
         (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
       (r.helpers || []).forEach(function (h) { html += '<p class="small">✓ ' + esc(userById(h.uid).name + '（' + locName(h.viaLoc) + '）') + '</p>'; });
+      // 応募してきたクルー（GM が選んで送る）
+      var vols = (r.volunteers || []).filter(function (v) { return v.status === 'pending' && !(r.helpers || []).some(function (h) { return h.uid === v.uid; }); });
+      if (vols.length) html += '<p class="lbl">🙋 ' + esc(t('helpVolunteers', vols.length)) + '</p><ul class="list">' + vols.map(function (v) {
+        var u = userById(v.uid);
+        return u ? '<li><span class="li-name">' + esc(u.name) + ' <span class="tag">' + esc(locName(u.homeLocationId)) + '</span></span><span class="muted small">' + esc(fmtDT(v.at)) + '</span>' +
+          '<button type="button" class="btn btn-sm btn-primary" data-act="hgive" data-id="' + r.id + '" data-uid="' + u.id + '" data-via="' + u.homeLocationId + '">' + esc(t('helpAccept')) + '</button></li>' : '';
+      }).join('') + '</ul>';
       // ほかの店舗のスタッフを、希望がある人／希望外・空欄の人／送れない人に分ける
       var fit = [];
       var soft = [];
@@ -1582,6 +1874,11 @@
       if (blocked.length) html += '<details><summary>' + esc(t('helpBlockedList')) + '（' + blocked.length + '）</summary><ul class="list">' + blocked.map(function (x) {
         return '<li><span class="li-name">' + esc(x.u.name) + ' <span class="tag">' + esc(locName(x.u.homeLocationId)) + '</span></span><span class="muted small">' + esc(t('helpBlocked_' + x.reason)) + '</span></li>';
       }).join('') + '</ul></details>';
+      // 応援募集: 希望がある人にまとめてお知らせ（同じ要請へは 3 時間あける）
+      if (helpRecruiting(r) && fit.length) {
+        var cs = St.cooldownStatus(S, { type: 'help', loc: r.fromLoc, caseKey: r.id, to: fit.map(function (x) { return x.u.id; }) });
+        html += cooldownNote(cs) + '<button type="button" class="btn btn-sm btn-block" data-act="hrecruit" data-id="' + r.id + '"' + (cs.send.length ? '' : ' disabled') + '>' + icon('notify') + ' ' + esc(cs.send.length ? t('helpRecruitSend', cs.send.length) : t('remindBlocked')) + '</button>';
+      }
       html += '<div class="btn-row"><button type="button" class="btn btn-sm btn-ghost" data-act="hclose" data-id="' + r.id + '">' + esc(t('helpCloseGM')) + '</button></div></div>';
     });
     return html + '</section>';
@@ -1603,12 +1900,18 @@
       var deadline = St.deadlineOf(S, loc, p);
       var staff = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === loc; });
       var missing = staff.filter(function (u) { var x = St.submissionFor(S, u.id, p); return !(x && x.submittedAt); }).length;
-      var daysLeft = (Date.parse(deadline) - Date.parse(S.today)) / 86400000;
-      if (missing) tasks.push({ level: daysLeft <= 3 ? 'high' : 'low', text: t('taskUnsubmitted', locName(loc), missing, fmtDate(deadline)), act: 'gosubs', v: loc });
+      var hoursLeft = (E.jstMs(deadline) - St.now()) / 3600000;
+      if (missing) tasks.push({ level: hoursLeft <= 72 ? 'high' : 'low', text: t('taskUnsubmitted', locName(loc), missing, fmtDL(deadline)), act: 'gosubs', v: loc });
       var all = locAssign(loc);
+      // 締切を過ぎて、まだ始まっていない期間（確定待ち）: 期限超過の人・不足・未公開
+      var closed = E.shiftPeriod(p, -1);
+      if (closed.start > S.today && St.isClosed(S, loc, closed)) {
+        var lateN = staff.filter(function (u) { return St.submissionStatus(S, u, closed) === 'late'; }).length;
+        if (lateN) tasks.push({ level: 'mid', text: t('taskLate', locName(loc), periodLabel(closed), lateN), act: 'gosubs', v: loc });
+        var cShort = E.periodDates(closed).filter(function (d) { return E.shortages(St.requirementsFor(S, loc, d), all, d).length; }).length;
+        if (cShort) tasks.push({ level: 'high', text: t('taskShort', locName(loc), periodLabel(closed), cShort) + '・' + t('publishPlanShort', fmtDT(St.publishPlanOf(S, loc, closed))), act: 'gomake', v: loc });
+      }
       var inP = all.filter(function (a) { return a.date >= p.start && a.date <= p.end; });
-      var shortDays = E.periodDates(p).filter(function (d) { return E.shortages(St.requirementsFor(S, loc, d), all, d).length; }).length;
-      if (S.today > deadline && shortDays) tasks.push({ level: 'high', text: t('taskShort', locName(loc), periodLabel(p), shortDays), act: 'gomake', v: loc });
       var drafts = all.filter(function (a) { return a.status === 'draft' && a.date >= S.today; }).length;
       if (drafts) tasks.push({ level: 'mid', text: t('taskDrafts', locName(loc), drafts), act: 'gomake', v: loc });
       var br = inP.filter(function (a) { return !E.breakCheck(a).ok; }).length;
@@ -1636,6 +1939,57 @@
     return html + '</section>';
   }
 
+  // ---------- 通知の設定（クールタイム。GM だけ） ----------
+  function notifySettings() {
+    var cd = S.settings.cooldowns || {};
+    var rows = [['remind', 1, 168], ['help', 1, 48], ['broadcast', 1, 48]];
+    var html = '<section class="card"><h1 class="h1">' + icon('notify') + ' ' + esc(t('tabNotify')) + '</h1><p class="muted small">' + esc(t('notifyHelp')) + '</p><ul class="list set-list">';
+    rows.forEach(function (r) {
+      var v = cd[r[0]];
+      html += '<li class="set-row"><span class="set-main"><strong>' + esc(t('ntype_' + r[0])) + '</strong><span class="muted small">' + esc(t('cdNote_' + r[0])) + '</span></span>' +
+        '<span class="stepper"><button type="button" class="round round-sm" data-act="cdstep" data-k="' + r[0] + '" data-v="-1" aria-label="−"' + (v <= r[1] ? ' disabled' : '') + '>−</button><span class="stp-n tnum">' + v + '</span>' +
+        '<button type="button" class="round round-sm" data-act="cdstep" data-k="' + r[0] + '" data-v="1" aria-label="＋"' + (v >= r[2] ? ' disabled' : '') + '>＋</button></span><span class="muted small">' + esc(t('hoursUnit')) + '</span></li>';
+    });
+    html += '<li class="set-row"><span class="set-main"><strong>' + esc(t('ntype_publish')) + '</strong><span class="muted small">' + esc(t('cdNote_publish')) + '</span></span><span class="tag">' + esc(t('oncePerVersion')) + '</span></li></ul>' +
+      '<p class="muted small">' + esc(t('notifyServerNote')) + '</p></section>';
+    // 送信履歴（日時つき）
+    var log = (S.notifyLog || []).slice().sort(function (a, b) { return b.at - a.at; });
+    var groups = [];
+    log.forEach(function (e) {
+      var g = groups[groups.length - 1];
+      if (g && g.type === e.type && g.loc === e.loc && g.caseKey === e.caseKey && Math.abs(g.at - e.at) < 1000) g.n++;
+      else groups.push({ type: e.type, loc: e.loc, caseKey: e.caseKey, at: e.at, n: 1 });
+    });
+    html += '<section class="card"><h2 class="h2">' + icon('hist') + ' ' + esc(t('sendLog')) + '</h2>' + (groups.length ? '<ul class="list">' + groups.slice(0, 40).map(function (g) {
+      return '<li><span class="muted small tnum">' + esc(fmtDT(new Date(g.at).toISOString(), true)) + '</span><span class="tag">' + esc(t('ntype_' + g.type)) + '</span><span class="small">' + esc(locName(g.loc) + '・' + t('peopleCount', g.n)) + '</span>' +
+        (g.type !== 'publish' ? '<span class="muted small">' + esc(t('nextAt', fmtDT(new Date(g.at + St.cooldownMs(S, g.type)).toISOString()))) + '</span>' : '') + '</li>';
+    }).join('') + '</ul>' : '<p class="muted">' + esc(t('sendLogEmpty')) + '</p>') + '</section>';
+    return html;
+  }
+
+  // ---------- テストデータ（テスト環境だけ） ----------
+  function testDataView() {
+    if (!St.isTestEnv()) return '<section class="card"><p class="err">' + esc(t('tdProdBlocked')) + '</p></section>';
+    var testers = S.users.filter(function (u) { return u.isTester; });
+    var crews = testers.filter(function (u) { return u.role === 'employee'; });
+    var html = '<section class="card"><h1 class="h1">' + icon('testdata') + ' ' + esc(t('tabTestData')) + '</h1><p class="muted small">' + esc(t('tdHelp')) + '</p>' +
+      '<p class="big">' + esc(t('tdCount', testers.length, crews.length)) + '</p>' +
+      '<ul class="list">' + St.PATTERNS.map(function (p) {
+        var n = crews.filter(function (u) { return u.pattern === p.key; }).length;
+        return '<li><span class="li-name">' + esc(p.label) + '</span><span class="tag">' + esc(t('peopleCount', n)) + '</span></li>';
+      }).join('') + '</ul>' +
+      '<p class="muted small">' + esc(t('tdSafety')) + '</p>';
+    if (ui.adm.tdConfirm) {
+      html += '<div class="sub-panel warn-card"><p><strong>' + esc(t(ui.adm.tdConfirm === 'del' ? 'tdDelConfirm' : 'tdRegenConfirm', testers.length)) + '</strong></p><div class="btn-row">' +
+        '<button type="button" class="btn btn-danger" data-act="' + (ui.adm.tdConfirm === 'del' ? 'tddel' : 'tdregen') + '">' + esc(t('confirmDo')) + '</button>' +
+        '<button type="button" class="btn btn-ghost" data-act="tdask" data-v="">' + esc(t('cancel')) + '</button></div></div>';
+    } else {
+      html += '<div class="btn-row"><button type="button" class="btn" data-act="tdask" data-v="regen">' + esc(t('tdRegen')) + '</button>' +
+        '<button type="button" class="btn btn-ghost" data-act="tdask" data-v="del"' + (testers.length ? '' : ' disabled') + '>' + esc(t('tdDelete')) + '</button></div>';
+    }
+    return html + '</section>';
+  }
+
   // ヘルプとして配置する（依頼元の店舗に未公開で入れる）。本人にお知らせを送る
   function assignHelp(r, uid, via, by) {
     if (!addAssignment(uid, r.fromLoc, r.date, r.from, r.to, null, { help: true, helpFrom: via, helpRequestId: r.id })) return false;
@@ -1660,7 +2014,7 @@
     var html = '<section class="card"><h1 class="h1">' + esc(t('tabHistory')) + '</h1>';
     if (!list.length) return html + '<p class="muted">' + esc(t('historyEmpty')) + '</p></section>';
     return html + '<ul class="list">' + list.slice(0, 200).map(function (h) {
-      var when = new Intl.DateTimeFormat(I.locale(), { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(h.at));
+      var when = fmtDT(h.at, true);
       return '<li><span class="muted small tnum">' + esc(when) + '</span><span>' + esc(h.actor) + '</span><span class="tag">' + esc(t(h.type)) + '</span><span class="small">' + esc(h.detail || '') + '</span></li>';
     }).join('') + '</ul></section>';
   }
@@ -1726,13 +2080,24 @@
     var loc = ui.adm.loc;
     var d = ui.adm.date;
     var week = E.weekDates(d);
-    commit(function (s) {
-      s.assignments.forEach(function (a) {
-        if (a.locationId !== loc) return;
-        if ((scope === 'day' && a.date === d) || (scope === 'week' && week.indexOf(a.date) >= 0) || (scope === 'month' && a.date.slice(0, 7) === d.slice(0, 7))) a.status = 'published';
-      });
-    }, { type: 'hPublish', detail: locName(loc) + ' ' + (scope === 'day' ? fmtDate(d) : scope === 'week' ? weekLabel(d) : ymLabel(d.slice(0, 7))) });
-    ui.toast = t('publishedDone');
+    var inScope = function (a) { return a.locationId === loc && ((scope === 'day' && a.date === d) || (scope === 'week' && week.indexOf(a.date) >= 0) || (scope === 'month' && a.date.slice(0, 7) === d.slice(0, 7))); };
+    var label = scope === 'day' ? fmtDate(d) : scope === 'week' ? weekLabel(d) : ymLabel(d.slice(0, 7));
+    commit(function (s) { s.assignments.forEach(function (a) { if (inScope(a)) a.status = 'published'; }); }, { type: 'hPublish', loc: loc, detail: locName(loc) + ' ' + label });
+    publishNotify(loc, scope + ':' + (scope === 'day' ? d : scope === 'week' ? week[0] : d.slice(0, 7)), label, S.assignments.filter(inScope));
+  }
+  /*
+   * 確定の通知: 同じ確定版（中身が同じ）には1回だけ。シフトが変わって公開し直したときだけ、もう一度送る
+   * 送る相手: その範囲にシフトがある人（ヘルプで入る人を含む）
+   */
+  function publishNotify(loc, scopeKey, label, list) {
+    var me = currentUser();
+    var to = list.map(function (a) { return a.userId; }).filter(function (x, i, arr) { return arr.indexOf(x) === i; });
+    if (!to.length) { ui.toast = t('publishedDone'); return; }
+    var ver = E.publishVersion(list);
+    var r = St.send(S, { type: 'publish', loc: loc, caseKey: 'pub:' + scopeKey, version: ver, to: to, fromName: me.name, text: t('publishMsg', locName(loc), label) },
+      { type: 'hMessage', loc: loc, actor: me.name, detail: t('ntype_publish') + ' ' + locName(loc) + ' ' + label + ' ' + ver });
+    S = r.state;
+    ui.toast = r.ok ? t('publishedNotified', r.sent.length) : r.stale ? t('staleBanner') : t('publishedNoResend');
   }
 
   // ---- 従業員の希望 ----
@@ -1815,7 +2180,11 @@
     function byId(id) { return S.assignments.filter(function (x) { return x.id === id; })[0]; }
     // AM の権限（GM が「役職」で設定）。権限が無い操作は止める
     var NEED = { unitapply: 'periodUnit', publish: 'publish', mkpublish: 'publish', ovadd: 'overrides', ovdel: 'overrides', fxapprove: 'fixedApprove', fxreject: 'fixedApprove', fxsave: 'fixedApprove', fxdel: 'fixedApprove', tplsave: 'templates', tplapply: 'templates', mkfixed: 'publish' };
+    NEED.dlsave = NEED.dlext = NEED.dlreset = NEED.lateall = NEED.lateone = 'periodUnit';
     if (NEED[act] && !canDo(NEED[act])) { ui.toast = t('noPerm'); render(); return; }
+    // GM だけの操作（テストデータは、アカウントが1つも無いときだけ誰でも作り直せる）
+    var gmOnly = { tddel: 1, cdstep: 1, tdregen: S.users.length ? 1 : 0 };
+    if (gmOnly[act] && !(me && me.role === 'corp')) { ui.toast = t('noPerm'); render(); return; }
 
     switch (act) {
       case 'login':
@@ -1877,11 +2246,12 @@
       case 'exkind': M.exDraft.kind = v; break;
       case 'msgread': { var mid = el.getAttribute('data-id'); commit(function (s) { s.messages.forEach(function (m) { if (m.id === mid) { m.readBy = m.readBy || {}; m.readBy[me.id] = new Date().toISOString(); } }); }); break; }
       case 'period': M.period = E.shiftPeriod(empPeriod(me), Number(v)); M.day = null; M.undo = []; break;
+      case 'periodgo': M.period = E.periodOf(empPeriod(me).unit, v); M.day = null; M.undo = []; break;
       case 'day': {
         var d = el.getAttribute('data-d');
         // 勤務不可曜日・例外日はスタンプを押せない。日の詳細で理由と「この日だけ勤務可能にする」を出す
         if (isNg(me.id, d)) { M.day = d; ui.toast = t('ngDayToast'); scrollTo = 'dayeditor'; break; }
-        if (periodEditable(me.homeLocationId, empPeriod(me))) {
+        if (periodEditable(me, empPeriod(me))) {
           changeAvail(me, [d], function (_, cur) { return stamped(me, cur); });
           M.day = d;
         } else M.day = M.day === d ? null : d;
@@ -1938,7 +2308,8 @@
         var sp = empPeriod(me);
         commit(function (s) {
           var k = me.id + '|' + sp.id;
-          s.submissions[k] = Object.assign({}, s.submissions[k] || {}, { submittedAt: S.today, dirty: false });
+          // 提出日時を時刻まで残す。期限後（管理者の許可あり）の提出は late 印を付ける
+          s.submissions[k] = Object.assign({}, s.submissions[k] || {}, { submittedAt: St.nowIso(), dirty: false, late: St.isClosed(S, me.homeLocationId, sp) });
         }, { type: 'hSubmit', detail: me.name + ' ' + periodLabel(sp) });
         ui.toast = t('submittedToast');
         break;
@@ -1946,7 +2317,7 @@
       case 'request': {
         var text = (document.getElementById('reqtext').value || '').trim();
         if (!text) return;
-        commit(function (s) { s.requests.unshift({ id: 'rq' + s.nextId++, userId: me.id, periodId: empPeriod(me).id, periodLabel: periodLabel(empPeriod(me)), text: text, at: S.today, done: false }); }, { type: 'hRequest', detail: me.name });
+        commit(function (s) { s.requests.unshift({ id: 'rq' + s.nextId++, userId: me.id, periodId: empPeriod(me).id, periodLabel: periodLabel(empPeriod(me)), text: text, at: St.nowIso(), done: false }); }, { type: 'hRequest', detail: me.name });
         ui.toast = t('requestSent');
         break;
       }
@@ -1956,7 +2327,8 @@
       case 'snav': M.storeDate = E.addDays(M.storeDate, Number(v) * (M.storeMode === 'week' ? 7 : 1)); break;
 
       // ---- 管理者 ----
-      case 'tab': A.tab = v; A.gap = null; A.editing = null; break;
+      case 'tab': A.tab = v; A.gap = null; A.editing = null; A.moreOpen = false; break;
+      case 'more': A.moreOpen = !A.moreOpen; break;
       case 'view': A.view = v; A.gap = null; A.editing = null; break;
       case 'today': A.date = S.today; break;
       case 'anav': {
@@ -2016,7 +2388,7 @@
       case 'fqday': { var qd = M.fixedDraft.days; var qi = qd.indexOf(Number(v)); if (qi >= 0) qd.splice(qi, 1); else qd.push(Number(v)); break; }
       case 'fqsend': {
         var fdr = M.fixedDraft;
-        commit(function (s) { s.profiles[me.id] = Object.assign({}, s.profiles[me.id], { fixedRequest: { days: fdr.days.slice(), from: fdr.from, to: fdr.to, note: (fdr.note || '').trim(), status: 'pending', at: S.today } }); },
+        commit(function (s) { s.profiles[me.id] = Object.assign({}, s.profiles[me.id], { fixedRequest: { days: fdr.days.slice(), from: fdr.from, to: fdr.to, note: (fdr.note || '').trim(), status: 'pending', at: St.nowIso() } }); },
           { type: 'hFixed', detail: me.name + ' ' + fixedText(fdr) + ' ' + t('fixedSend') });
         ui.toast = t('fixedSentToast');
         break;
@@ -2029,8 +2401,8 @@
       case 'stactive': { var sl = A.storeDraft[Number(v)]; sl.active = sl.active === false; break; }
       case 'stadd': {
         var maxN = A.storeDraft.reduce(function (m, l) { return Math.max(m, Number(l.id.slice(1)) || 0); }, 0);
-        var nl = St.makeLocation(maxN, t('newStoreName'));
-        nl.id = 's' + (maxN + 1); nl.wishUnit = 'month'; nl.leadDays = 10; nl.block = A.storeDraft[0] ? A.storeDraft[0].block : '';
+        var nl = St.makeLocation({ id: 's' + (maxN + 1), name: t('newStoreName') }, 99);
+        nl.block = A.storeDraft[0] ? A.storeDraft[0].block : '';
         A.storeDraft.push(nl);
         break;
       }
@@ -2084,9 +2456,9 @@
       }
 
       // ---- タスクから各画面へ ----
-      case 'gosubs': A.tab = 'subs'; A.subLoc = v; A.subPeriod = null; A.loc = v; break;
+      case 'gosubs': A.tab = 'subs'; A.subPeriod = null; A.loc = v; break;
       case 'gomake': A.tab = 'make'; A.loc = v; A.makePeriod = null; break;
-      case 'gostaff': A.tab = 'staff'; A.staffLoc = v; break;
+      case 'gostaff': A.tab = 'staff'; A.staffLoc = v; A.loc = v; break;
 
       // ---- ヘルプ依頼 ----
       case 'helpfrom': {
@@ -2101,7 +2473,10 @@
       case 'hsend': {
         var hd = A.helpDraft;
         // 要請は GM に届く（GM がほかの店舗の希望がある人から送る）
-        var req = { id: 'help' + S.nextId, fromLoc: hd.loc, toGM: true, date: hd.date, from: hd.from, to: hd.to, count: hd.count, note: (hd.note || '').trim(), status: 'open', createdBy: me.name, at: new Date().toISOString(), helpers: [] };
+        var hdl = ui.dt && ui.dt['help:' + hd.loc + hd.date] ? dtIso('help:' + hd.loc + hd.date) : E.jstAt(hd.date, 0);
+        if (Date.parse(hdl) > Date.parse(E.jstAt(hd.date, hd.from))) { ui.toast = t('helpDeadlineTooLate'); break; }
+        if (E.isPast(hdl, St.now())) { ui.toast = t('helpDeadlinePast'); break; }
+        var req = { id: 'help' + S.nextId, fromLoc: hd.loc, toGM: true, date: hd.date, from: hd.from, to: hd.to, count: hd.count, note: (hd.note || '').trim(), status: 'open', createdBy: me.name, at: St.nowIso(), deadlineAt: hdl, helpers: [], volunteers: [] };
         commit(function (s) { s.nextId++; s.helpRequests = s.helpRequests || []; s.helpRequests.unshift(req); },
           { type: 'hHelp', loc: hd.loc, detail: locName(hd.loc) + ' ' + helpWhen(req) + ' ' + t('peopleCount', hd.count) + ' → GM' });
         A.helpDraft = null;
@@ -2109,6 +2484,57 @@
         break;
       }
       case 'hclose': { var cid = el.getAttribute('data-id'); commit(function (s) { s.helpRequests.forEach(function (r) { if (r.id === cid) r.status = 'closed'; }); }); break; }
+      case 'cdstep': {
+        var ck = el.getAttribute('data-k');
+        var lim = { remind: [1, 168], help: [1, 48], broadcast: [1, 48] }[ck];
+        var nv = Math.max(lim[0], Math.min(lim[1], (S.settings.cooldowns[ck] || 1) + Number(v)));
+        commit(function (st) { st.settings.cooldowns[ck] = nv; }, { type: 'hNotifySet', loc: '*', detail: t('ntype_' + ck) + ' ' + nv + t('hoursUnit') });
+        break;
+      }
+      case 'tdask': A.tdConfirm = v || null; break;
+      case 'tddel':
+      case 'tdregen': {
+        var res = act === 'tddel' ? St.deleteTestData(S) : St.regenerateTestData(S);
+        if (!res.ok) { ui.toast = t('tdProdBlocked'); break; }
+        S = res.state;
+        A.tdConfirm = null;
+        ui.toast = act === 'tddel' ? t('tdDeleted') : t('tdRegenerated', S.users.filter(function (u) { return u.isTester; }).length);
+        // ログイン中のテスターが消えたらログイン画面に戻る
+        if (me && !userById(me.id)) { ui.userId = null; prefSet({ lang: I.lang }); }
+        break;
+      }
+      case 'hrecruit': {
+        var rq = S.helpRequests.filter(function (r) { return r.id === el.getAttribute('data-id'); })[0];
+        if (!rq) break;
+        var cand = S.users.filter(function (u) {
+          if (u.role !== 'employee' || u.homeLocationId === rq.fromLoc) return false;
+          if ((rq.helpers || []).some(function (x) { return x.uid === u.id; })) return false;
+          if (E.conflictsFor(S.assignments, { id: '__p', userId: u.id, date: rq.date, from: rq.from, to: rq.to }).length) return false;
+          var st0 = E.availabilityFor(S.availability, u.id, rq.date, rq.from, rq.to, NG());
+          return (st0 === 'available' || st0 === 'preferred') && !St.helpBlocked(S, u.id, rq.date);
+        }).map(function (u) { return u.id; });
+        var hr = St.send(S, { type: 'help', loc: rq.fromLoc, caseKey: rq.id, to: cand, fromName: me.name, meta: { helpId: rq.id },
+          text: t('helpRecruitMsg', locName(rq.fromLoc), helpWhen(rq), rq.count - (rq.helpers || []).length, fmtDL(helpDeadline(rq))) + (rq.note ? '\n' + rq.note : '') },
+          { type: 'hHelp', loc: rq.fromLoc, actor: me.name, detail: t('ntype_help') + ' ' + locName(rq.fromLoc) + ' ' + helpWhen(rq) });
+        S = hr.state;
+        ui.toast = hr.ok ? t('helpRecruitSent', hr.sent.length) : hr.stale ? t('staleBanner') : t('cooldownAll', fmtDT(new Date(hr.nextAt).toISOString()));
+        break;
+      }
+      case 'hvol':
+      case 'hvolcancel': {
+        var vid = el.getAttribute('data-id');
+        var vr = S.helpRequests.filter(function (r) { return r.id === vid; })[0];
+        if (act === 'hvol' && (!vr || !helpRecruiting(vr))) { ui.toast = t('helpDeadlinePassedShort'); break; }
+        commit(function (s) {
+          s.helpRequests.forEach(function (r) {
+            if (r.id !== vid) return;
+            r.volunteers = (r.volunteers || []).filter(function (x) { return x.uid !== me.id; });
+            if (act === 'hvol') r.volunteers.push({ uid: me.id, at: St.nowIso(), status: 'pending' });
+          });
+        }, { type: 'hHelp', loc: vr ? vr.fromLoc : '*', detail: me.name + ' ' + (act === 'hvol' ? t('helpVolunteer') : t('helpVolunteerCancel')) + (vr ? ' ' + locName(vr.fromLoc) + ' ' + helpWhen(vr) : '') });
+        ui.toast = act === 'hvol' ? t('helpVolunteered') : t('helpVolunteerCanceled');
+        break;
+      }
       case 'hgive': {
         var gr = S.helpRequests.filter(function (r) { return r.id === el.getAttribute('data-id'); })[0];
         if (gr && assignHelp(gr, el.getAttribute('data-uid'), el.getAttribute('data-via'), 'manager')) ui.toast = t('helpGiven');
@@ -2138,12 +2564,13 @@
       }
       case 'mkpublish': {
         var pp = makePeriodOf(A.loc);
-        commit(function (s) { s.assignments.forEach(function (a) { if (a.locationId === A.loc && a.date >= pp.start && a.date <= pp.end) a.status = 'published'; }); },
-          { type: 'hPublish', detail: locName(A.loc) + ' ' + periodLabel(pp) });
-        ui.toast = t('publishedDone');
+        var inP = function (a) { return a.locationId === A.loc && a.date >= pp.start && a.date <= pp.end; };
+        commit(function (s) { s.assignments.forEach(function (a) { if (inP(a)) a.status = 'published'; }); },
+          { type: 'hPublish', loc: A.loc, detail: locName(A.loc) + ' ' + periodLabel(pp) });
+        publishNotify(A.loc, 'period:' + pp.id, periodLabel(pp), S.assignments.filter(inP));
         break;
       }
-      case 'goremind': A.tab = 'subs'; A.subLoc = A.loc; A.subPeriod = makePeriodOf(A.loc); break;
+      case 'goremind': A.tab = 'subs'; A.subPeriod = makePeriodOf(A.loc); A.subPeriodLoc = A.loc; break;
 
       // ---- 例外（ワンオペなど） ----
       case 'ovkind': A.ovDraft.kind = v; A.ovDraft.count = v === 'oneop' ? 1 : v === 'closed' ? 0 : Math.max(2, A.ovDraft.count); break;
@@ -2164,6 +2591,8 @@
 
       // ---- スタッフ ----
       case 'stafffilter': A.staffLoc = v; break;
+      case 'staffstore': A.staffLoc = v || null; A.staffOpen = null; if (v && v !== 'inactive') A.loc = v; break;
+      case 'staffopen': A.staffOpen = A.staffOpen === v ? null : v; break;
       case 'staffsup': {
         var su = userById(el.getAttribute('data-uid'));
         var sd = A.staffDraft[su.id] = A.staffDraft[su.id] || { home: su.homeLocationId, support: su.supportLocationIds.slice() };
@@ -2200,17 +2629,57 @@
       }
       case 'remindall': {
         var sp2 = A.subPeriod;
-        A.remindPick.ids = S.users.filter(function (u) { var x = St.submissionFor(S, u.id, sp2); return u.role === 'employee' && u.homeLocationId === A.subLoc && !(x && x.submittedAt); }).map(function (u) { return u.id; });
+        A.remindPick.ids = S.users.filter(function (u) { var x = St.submissionFor(S, u.id, sp2); return u.role === 'employee' && u.homeLocationId === A.loc && !(x && x.submittedAt); }).map(function (u) { return u.id; });
         break;
       }
       case 'remindnone': A.remindPick.ids = []; break;
       case 'remindsend': {
-        var to = A.remindPick.ids.slice();
         var text = (A.remindText || '').trim();
         if (!text) { ui.toast = t('remindEmpty'); break; }
-        var msg = { id: 'msg' + S.nextId, locationId: A.subLoc, periodId: A.subPeriod.id, fromName: me.name, to: to, text: text, at: new Date().toISOString(), readBy: {} };
-        commit(function (s) { s.nextId++; s.messages.unshift(msg); }, { type: 'hMessage', detail: locName(A.subLoc) + ' ' + to.length + '名' });
-        ui.toast = t('remindSent', to.length);
+        // 保存側でクールタイムを判定して送る（二重タップ・別の端末からの再送も止まる）
+        var rr = St.send(S, { type: 'remind', loc: A.loc, caseKey: A.subPeriod.id, to: A.remindPick.ids.slice(), text: text, fromName: me.name }, { type: 'hMessage', loc: A.loc, actor: me.name, detail: t('ntype_remind') + ' ' + locName(A.loc) + ' ' + periodLabel(A.subPeriod) });
+        S = rr.state;
+        ui.toast = rr.ok ? t('remindSentAt', rr.sent.length, fmtDT(new Date(St.now() + St.cooldownMs(S, 'remind')).toISOString())) : rr.stale ? t('staleBanner') : t('cooldownAll', fmtDT(new Date(rr.nextAt).toISOString()));
+        break;
+      }
+      case 'broadcastsend': {
+        var bt = (A.broadcastText || '').trim();
+        if (!bt) break;
+        var to2 = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === A.loc; }).map(function (u) { return u.id; });
+        var br = St.send(S, { type: 'broadcast', loc: A.loc, caseKey: 'b:' + textKey(bt), to: to2, text: bt, fromName: me.name }, { type: 'hMessage', loc: A.loc, actor: me.name, detail: t('ntype_broadcast') + ' ' + locName(A.loc) });
+        S = br.state;
+        ui.toast = br.ok ? t('broadcastSent', br.sent.length) : br.stale ? t('staleBanner') : t('cooldownAll', fmtDT(new Date(br.nextAt).toISOString()));
+        if (br.ok) A.broadcastText = '';
+        break;
+      }
+      // ---- 期限（日時）の変更・延長・期限後の提出 ----
+      case 'dlopen': A.dlOpen = !A.dlOpen; break;
+      case 'dtpick': setDt(el.getAttribute('data-k'), el.getAttribute('data-part'), Number(v)); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); return;
+      case 'dlsave':
+      case 'dlext':
+      case 'dlreset': {
+        var dp = A.subPeriod;
+        var key2 = A.loc + '|' + dp.id;
+        var cur = St.deadlineOf(S, A.loc, dp);
+        var nextIso = act === 'dlsave' ? dtIso('dl:' + A.loc + dp.id) : act === 'dlext' ? new Date(E.jstMs(cur) + Number(v) * 3600000).toISOString() : null;
+        // ISO は日本時間の表記にそろえて保存する
+        if (nextIso) { var jp = E.jstParts(nextIso); nextIso = E.jstAt(jp.date, jp.minutes); }
+        commit(function (st) { if (nextIso) st.periodDeadlines[key2] = nextIso; else delete st.periodDeadlines[key2]; },
+          { type: 'hDeadline', loc: A.loc, detail: locName(A.loc) + ' ' + periodLabel(dp) + ' ' + fmtDL(cur, true) + ' → ' + (nextIso ? fmtDL(nextIso, true) : t('dlReset')) });
+        ui.dt = {};
+        ui.toast = t('dlSaved', fmtDL(St.deadlineOf(S, A.loc, dp), true));
+        break;
+      }
+      case 'lateall':
+      case 'lateone': {
+        var lp = A.subPeriod;
+        var lk = A.loc + '|' + lp.id;
+        var luid = el.getAttribute('data-uid');
+        commit(function (st) {
+          var cur = st.lateAllow[lk] = Object.assign({ all: false, uids: [] }, st.lateAllow[lk] || {});
+          if (act === 'lateall') cur.all = !cur.all;
+          else { var li = cur.uids.indexOf(luid); if (li >= 0) cur.uids.splice(li, 1); else cur.uids.push(luid); }
+        }, { type: 'hDeadline', loc: A.loc, detail: locName(A.loc) + ' ' + periodLabel(lp) + ' ' + t('lateAllow') + (luid ? ' ' + userById(luid).name : '') });
         break;
       }
       case 'onlyactive': A.onlyActive = el.checked; break;
@@ -2412,8 +2881,8 @@
         sd.support = sd.support.filter(function (l) { return l !== el.value; });
         break;
       }
-      case 'subloc': A.subLoc = el.value; A.subPeriod = null; break;
       case 'hloc': A.helpDraft.loc = el.value; break;
+      case 'dtdate': if (el.value && ui.dt[el.getAttribute('data-k')]) { ui.dt[el.getAttribute('data-k')].date = el.value; setDt(el.getAttribute('data-k'), 'h', ui.dt[el.getAttribute('data-k')].h); } return;
       case 'fxf': A.fixedEdit.from = n; break;
       case 'fxt': A.fixedEdit.to = n; break;
       case 'fqf': M.fixedDraft.from = n; break;
@@ -2456,6 +2925,7 @@
     else if (act === 'stpname' && ui.adm.stampsDraft) ui.adm.stampsDraft[i].name.ja = el.value;
     else if (act === 'stpshort' && ui.adm.stampsDraft) ui.adm.stampsDraft[i].short.ja = el.value;
     else if (act === 'remindtext') ui.adm.remindText = el.value;
+    else if (act === 'broadcasttext') { ui.adm.broadcastText = el.value; clearTimeout(window.__bcT); window.__bcT = setTimeout(function () { var pos = el.selectionStart; render(); var ta = root.querySelector('[data-act="broadcasttext"]'); if (ta) { ta.focus(); ta.selectionStart = ta.selectionEnd = pos; } }, 600); }
     else if (act === 'hnote' && ui.adm.helpDraft) ui.adm.helpDraft.note = el.value;
     else if (act === 'fqnote' && ui.emp.fixedDraft) ui.emp.fixedDraft.note = el.value;
     else if (act === 'stname' && ui.adm.storeDraft) ui.adm.storeDraft[i].name.ja = el.value;

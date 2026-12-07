@@ -313,3 +313,52 @@ test('深夜帯（朝帯）22:00〜翌9:00: 翌日が勤務不可曜日なら、
   // 翌朝 5:00〜9:00 は前日の希望で覆われる
   assert.equal(E.availabilityFor(av, 'a', E.addDays(mon, 1), H(5), H(9)), 'available');
 });
+
+test('日時: 24:00 はその日の終わり。内部は翌日 0:00（日本時間）、表示は「当日 24:00」', () => {
+  const iso = E.jstAt('2026-12-15', 1440);
+  assert.equal(iso, '2026-12-16T00:00:00+09:00');
+  assert.deepEqual(E.deadlineParts(iso), { date: '2026-12-15', minutes: 1440, text: '24:00' });
+  assert.deepEqual(E.deadlineParts(E.jstAt('2026-12-22', 15 * 60 + 30)), { date: '2026-12-22', minutes: 930, text: '15:30' });
+  // 23:59 はまだ提出できる、0:00 ちょうどで締切
+  assert.equal(E.isPast(iso, Date.parse('2026-12-15T23:59:59+09:00')), false);
+  assert.equal(E.isPast(iso, Date.parse('2026-12-16T00:00:00+09:00')), true);
+  // UTC 表記でも同じ時刻として判定する（タイムゾーンの誤差が出ない）
+  assert.equal(E.isPast(iso, Date.parse('2026-12-15T15:00:00Z')), true);
+  assert.deepEqual(E.jstParts(Date.parse('2026-12-15T15:30:00Z')), { date: '2026-12-16', minutes: 30 });
+});
+
+test('期限: 期間の締切は「開始の n 日前の 24:00」。受付中の期間は締切の時刻で切り替わる', () => {
+  const p = E.periodOf('week', '2026-12-14');
+  assert.equal(E.periodDeadlineAt(p, 3, 1440), '2026-12-12T00:00:00+09:00'); // 12/11 24:00
+  const dl = (q) => E.periodDeadlineAt(q, 3, 1440);
+  assert.equal(E.openPeriodAt('week', Date.parse('2026-12-11T23:59:00+09:00'), dl).start, '2026-12-14');
+  assert.equal(E.openPeriodAt('week', Date.parse('2026-12-12T00:00:00+09:00'), dl).start, '2026-12-21');
+  // 期間ごとに締切を延長した場合
+  const ext = (q) => (q.start === '2026-12-14' ? '2026-12-13T18:00:00+09:00' : dl(q));
+  assert.equal(E.openPeriodAt('week', Date.parse('2026-12-12T10:00:00+09:00'), ext).start, '2026-12-14');
+});
+
+test('クールタイム: 同じ催促は24時間送れない。対象者ごとに判定し、別の案件・別の種類は止めない', () => {
+  const H24 = 24 * 3600000;
+  const t0 = Date.parse('2026-12-10T18:00:00+09:00');
+  const log = [{ type: 'remind', loc: 's1', caseKey: 'month:2027-01-01', uid: 'a', at: t0 }];
+  const base = { type: 'remind', loc: 's1', caseKey: 'month:2027-01-01' };
+  let r = E.splitByCooldown(log, base, ['a', 'b'], H24, t0 + 3600000);
+  assert.deepEqual(r.send, ['b']);
+  assert.deepEqual(r.blocked, [{ uid: 'a', nextAt: t0 + H24 }]);
+  r = E.splitByCooldown(log, base, ['a'], H24, t0 + H24);
+  assert.deepEqual(r.send, ['a']); // 24時間たてば送れる
+  assert.deepEqual(E.splitByCooldown(log, { type: 'remind', loc: 's1', caseKey: 'month:2027-02-01' }, ['a'], H24, t0 + 1).send, ['a']); // 別の期間
+  assert.deepEqual(E.splitByCooldown(log, { type: 'broadcast', loc: 's1', caseKey: 'month:2027-01-01' }, ['a'], H24, t0 + 1).send, ['a']); // 別の種類
+});
+
+test('確定通知: 同じ確定版には1回だけ。内容が変わったら新しい版として送れる', () => {
+  const asg = [{ id: '1', userId: 'a', date: D, from: H(9), to: H(14) }];
+  const v1 = E.publishVersion(asg);
+  const log = [{ type: 'publish', loc: 's1', caseKey: 'p1', uid: 'a', at: 1, version: v1 }];
+  assert.deepEqual(E.splitByCooldown(log, { type: 'publish', loc: 's1', caseKey: 'p1', version: v1 }, ['a'], Infinity, 10).send, []);
+  const v2 = E.publishVersion([{ id: '1', userId: 'a', date: D, from: H(9), to: H(15) }]);
+  assert.notEqual(v1, v2);
+  assert.deepEqual(E.splitByCooldown(log, { type: 'publish', loc: 's1', caseKey: 'p1', version: v2 }, ['a'], Infinity, 10).send, ['a']);
+  assert.equal(E.publishVersion(asg.slice().reverse()), v1); // 並び順では変わらない
+});
