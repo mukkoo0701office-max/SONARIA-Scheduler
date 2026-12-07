@@ -251,3 +251,29 @@ test('募集期間: 受付中は締切（開始の n 日前）を過ぎていな
   assert.equal(E.openPeriod('week', 3, '2026-12-12').start, '2026-12-21');
   assert.equal(E.openPeriod('month', 10, '2026-12-07').start, '2027-01-01');
 });
+
+test('固定シフト: 決まった曜日に入れる。勤務不可の日と重なる日は入れずに理由を返す', () => {
+  const mon = '2027-01-11';
+  const dates = [0, 1, 2, 3, 4, 5, 6].map((i) => E.addDays(mon, i));
+  const patterns = [{ userId: 'a', locationId: 's1', days: [1, 3, 5], from: H(9), to: H(14) }];
+  const av = { ['a|' + E.addDays(mon, 2)]: { status: 'unavailable', ranges: [] } }; // 水曜は勤務不可
+  const asg = [{ id: 'x', userId: 'a', locationId: 's2', date: E.addDays(mon, 4), from: H(12), to: H(18) }]; // 金曜は他店と重なる
+  const r = E.expandFixed(patterns, dates, av, asg);
+  assert.deepEqual(r.add.map((a) => a.date), [mon]);
+  assert.ok(r.add[0].fixed);
+  assert.deepEqual(r.skipped.map((x) => [x.date, x.reason]), [[E.addDays(mon, 2), 'unavailable'], [E.addDays(mon, 4), 'conflict']]);
+  // もう一度展開しても二重に入らない
+  assert.equal(E.expandFixed(patterns, dates, av, asg.concat(r.add)).add.length, 0);
+});
+
+test('仮配置案: 本人の週の希望時間を上限にする（入れすぎない）', () => {
+  const users = [{ id: 'a', order: 0, homeLocationId: 's1' }, { id: 'b', order: 1, homeLocationId: 's1' }];
+  const av = {};
+  const dates = [0, 1, 2].map((i) => E.addDays(D, i));
+  dates.forEach((d) => { av['a|' + d] = { status: 'available', ranges: [] }; av['b|' + d] = { status: 'available', ranges: [] }; });
+  const req = [{ from: H(9), to: H(17), count: 1 }];
+  let all = [];
+  dates.forEach((d) => { all = all.concat(E.autoFill({ users, availability: av, assignments: all }, 's1', d, req, { capFor: (u) => (u.id === 'a' ? H(8) : null) })); });
+  assert.ok(E.minutesFor(all, 'a', E.weekDates(D)) <= H(8) + H(8)); // 上限に達したら次の日は入れない
+  assert.ok(all.filter((x) => x.userId === 'a').length <= 1);
+});
