@@ -580,7 +580,7 @@
   // 送る前の確認（画面のボタンの状態・次回送信可能時刻の表示に使う）
   function cooldownStatus(state, req) {
     var r = E.splitByCooldown(state.notifyLog || [], { type: req.type, loc: req.loc, caseKey: req.caseKey, version: req.version }, uniq(req.to || []), cooldownMs(state, req.type), now());
-    var next = r.blocked.map(function (b) { return b.nextAt; }).filter(function (x) { return x != null; });
+    var next = r.blocked.map(function (b) { return b.nextAt; }).filter(function (x) { return x != null && isFinite(x); }); // 1回だけの種類（確定・回収・再回収）は次回の時刻なし
     r.nextAt = next.length ? Math.min.apply(null, next) : null;
     return r;
   }
@@ -1015,8 +1015,11 @@
     var created = 0;
     var byUser = {};
     latest.assignments.forEach(function (a) { (byUser[a.userId] = byUser[a.userId] || []).push(a); });
-    activeLocations(latest).forEach(function (l) {
-      var p = (opts.periods && opts.periods[l.id]) || openPeriod(latest, l.id);
+    // 対象: opts.targets（[{ loc, period }]）、opts.periods（店舗ごとに1つ）、無ければ店舗ごとの受付中の期間
+    var list = opts.targets || activeLocations(latest).map(function (l) { return { loc: l.id, period: (opts.periods && opts.periods[l.id]) || openPeriod(latest, l.id) }; });
+    list.forEach(function (tg) {
+      var l = locationById(latest, tg.loc);
+      var p = tg.period;
       gapsOf(latest, l.id, E.periodDates(p), latest.assignments).forEach(function (g0) {
         if (g0.date < todayTokyo()) return;
         // 短い不足（2時間未満）は、前後を足して2時間の募集にする（15分だけの勤務は頼めないため）
@@ -1096,6 +1099,86 @@
     return { ok: true, placed: placed, state: latest };
   }
 
+  /*
+   * 未提出の追いかけ（GM の1ボタン。全店舗）
+   *   締切の前の期間 → 催促（同じ期間・同じ人へは24時間あける）
+   *   締切を過ぎ、再回収の締切の前の期間 → 再回収（再回収の締切まで提出できるようにする）
+   */
+  function chaseTargets(state) {
+    var out = [];
+    activeLocations(state).forEach(function (l) {
+      nearPeriods(state, l.id, 6).forEach(function (p) {
+        var kind = !isClosed(state, l.id, p) ? 'remind' : inRecollect(state, l.id, p) ? 'recollect' : null;
+        if (!kind) return;
+        // まだ回収を始めていない期間（回収の時刻の前）は追いかけない
+        if (kind === 'remind' && !E.isPast(collectionOf(state, p).collectAt, now())) return;
+        var uids = homeCrew(state, l.id).filter(function (u) { var x = submissionFor(state, u.id, p); return !(x && x.submittedAt); }).map(function (u) { return u.id; });
+        if (!uids.length) return;
+        var req = { type: kind, loc: l.id, caseKey: p.id, to: uids };
+        var cs = cooldownStatus(state, req);
+        out.push({ loc: l.id, period: p, kind: kind, uids: uids, sendable: cs.send, nextAt: cs.nextAt, deadline: kind === 'remind' ? deadlineOf(state, l.id, p) : collectionOf(state, p).recollectDeadline });
+      });
+    });
+    return out;
+  }
+  function chaseAll(state, fromName) {
+    var latest = read() || state;
+    if (latest.rev !== state.rev) return { ok: false, stale: true, state: latest };
+    var targets = chaseTargets(latest).filter(function (x) { return x.sendable.length; });
+    if (!targets.length) return { ok: false, sent: 0, state: latest };
+    var n = 0;
+    var bot = 0;
+    targets.forEach(function (x) {
+      if (x.kind === 'recollect') {
+        var key = x.loc + '|' + x.period.id;
+        var la = latest.lateAllow[key] = latest.lateAllow[key] || { all: false, uids: [] };
+        la.recollect = { until: x.deadline, uids: uniq((la.recollect ? la.recollect.uids : []).concat(x.sendable)) };
+      }
+      var text = x.kind === 'recollect' ? '【再回収】' + periodText(x.period) + 'のシフト希望がまだ提出されていません。' + fmtShort(x.deadline) + 'までに提出してください。'
+        : periodText(x.period) + 'のシフト希望が未提出です。' + fmtShort(x.deadline) + 'までに提出してください。';
+      var r = sendInto(latest, { type: x.kind, loc: x.loc, caseKey: x.period.id, to: x.sendable, fromName: fromName, text: text }, null);
+      n += r.sent.length;
+      if (r.bot) bot += r.bot.submitted;
+    });
+    addAudit(latest, { type: 'hCollect', loc: '*', actor: fromName, detail: '未提出の追いかけ（全店舗）' + targets.length + '件 → ' + n + '名' });
+    latest.rev += 1;
+    write(latest);
+    return { ok: n > 0, stores: uniq(targets.map(function (x) { return x.loc; })).length, sent: n, bot: bot, state: latest };
+  }
+
+  /*
+   * 二次募集の対象: 仮シフトを組んだ期間（勤務が1件以上ある）の、埋まっていない枠
+   * 店舗ごとの受付中・確定待ちの期間（まだ始まっていない分）を見る
+   */
+  function secondTargets(state) {
+    var out = [];
+    activeLocations(state).forEach(function (l) {
+      nearPeriods(state, l.id, 5).forEach(function (p) {
+        if (p.end < todayTokyo()) return;
+        var dates = E.periodDates(p).filter(function (d) { return d >= todayTokyo(); });
+        var mine = state.assignments.filter(function (a) { return a.locationId === l.id && a.date >= p.start && a.date <= p.end; });
+        if (!mine.length) return; // 仮シフトをまだ組んでいない期間は二次募集しない
+        var gaps = gapsOf(state, l.id, dates, state.assignments);
+        if (gaps.length) out.push({ loc: l.id, period: p, gaps: gaps.length, hours: gaps.reduce(function (a, g) { return a + (g.to - g.from) * g.count; }, 0) / 60 });
+      });
+    });
+    return out;
+  }
+  /*
+   * 二次募集（GM の1ボタン）: 空き枠をほかの店舗のクルーへ知らせ、届いている応募でそのまま埋める
+   * 応募があとから来たら「応募者で埋める」でもう一度埋められる
+   */
+  function secondRecruit(state, fromName) {
+    var targets = secondTargets(state);
+    if (!targets.length) return { ok: false, state: state };
+    // 1ボタンで、すべての店舗・すべての対象期間をまとめて
+    var r = helpReinfo(state, fromName, { targets: targets.map(function (x) { return { loc: x.loc, period: x.period }; }) });
+    if (r.stale) return r;
+    var st = r.state;
+    var a = acceptVolunteers(st, fromName);
+    return { ok: r.ok || a.ok, requests: r.requests || 0, sent: r.sent || 0, volunteered: r.volunteered || 0, placed: a.placed || 0, state: a.state || st };
+  }
+
   function addAudit(state, audit) {
     if (!audit) return;
     audit.at = nowIso();
@@ -1171,6 +1254,10 @@
     recollectTargets: recollectTargets,
     helpReinfo: function (state, fromName, opts) { return helpReinfo(state, fromName, opts); },
     acceptVolunteers: function (state, actor) { return acceptVolunteers(state, actor); },
+    chaseTargets: chaseTargets,
+    chaseAll: function (state, fromName) { return chaseAll(state, fromName); },
+    secondTargets: secondTargets,
+    secondRecruit: function (state, fromName) { return secondRecruit(state, fromName); },
     collectionOf: collectionOf,
     inRecollect: inRecollect,
     COLLECTION: COLLECTION,

@@ -432,3 +432,43 @@ test('深夜帯のワンオペは禁止: 22:00〜翌9:00 にかかるワンオ�
   assert.ok(Store.nightOneop({ from: 1380, to: 1680, count: 1 }));
   assert.ok(!Store.nightOneop({ from: 900, to: 1020, count: 1 }));
 });
+
+test('GM の1ボタン: 未提出は全店舗まとめて片づく（締切前は催促、締切後は再回収）', () => {
+  const { Store, s } = setup();
+  // 回収の時刻の後（12/10 9:05）: 締切前の期間 → 催促
+  Store.setNow(Date.parse('2026-12-10T09:05:00+09:00'));
+  let st = Store.load();
+  st = Store.tick(st).state;
+  let tg = Store.chaseTargets(st);
+  assert.ok(tg.length && tg.every((x) => x.kind === 'remind'));
+  let r = Store.chaseAll(st, 'GM');
+  assert.ok(r.ok && r.sent > 0);
+  st = r.state;
+  // 自動のテスターは出し、残りは手で操作するテスターだけ。24時間はもう送らない
+  tg = Store.chaseTargets(st);
+  tg.forEach((x) => x.uids.forEach((uid) => assert.ok(!Store.isBot(st.users.find((u) => u.id === uid)))));
+  assert.equal(Store.chaseAll(st, 'GM').ok, false);
+  // 締切の後（12/13 10:00）: 再回収
+  Store.setNow(Date.parse('2026-12-13T10:00:00+09:00'));
+  st = Store.load();
+  tg = Store.chaseTargets(st);
+  assert.ok(tg.some((x) => x.kind === 'recollect'));
+});
+
+test('GM の1ボタン: 仮シフトを組んだあと、埋まらない枠の二次募集で応募者がそのまま入り、ほぼ100%になる', () => {
+  const { Store, E, s } = setup();
+  // 仮シフトを組む前の期間（受付中の期間）は二次募集しない
+  assert.equal(Store.secondTargets(s).filter((x) => x.period.id === Store.openPeriod(s, x.loc).id).length, 0);
+  const plan = Store.planAll(s, { scope: 'open', clear: true, help: true });
+  let st = Store.commit(s, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'gm'); }).state;
+  const before = Store.secondTargets(st);
+  assert.ok(before.length > 0);
+  const r = Store.secondRecruit(st, 'GM');
+  assert.ok(r.ok && r.placed > 0);
+  st = r.state;
+  plan.stores.forEach((x) => {
+    const rate = Store.rateOf(st, x.loc, E.periodDates(x.period).filter((d) => d >= st.today), st.assignments);
+    assert.ok(rate >= 0.97, x.loc + ' ' + (rate * 100).toFixed(1));
+  });
+  st.assignments.forEach((a) => assert.equal(E.conflictsFor(st.assignments, a).length, 0));
+});

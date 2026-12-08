@@ -965,9 +965,11 @@
       { id: 'tasks', icon: 'tasks', label: t('tabTasks'), badge: tasksFor(me).length },
       { id: 'make', icon: 'shift', label: t('navShift'), on: tab === 'make' || tab === 'shifts' },
       { id: 'subs', icon: 'send', label: t('navSubs') },
-      { id: 'help', icon: 'help', label: t('tabHelp'), badge: me.role === 'corp' ? (S.helpRequests || []).filter(helpOpen).length : 0 },
+      // ヘルプ（二次募集の状況）は GM だけ。AM からの要請はなくした
+      me.role === 'corp' ? { id: 'help', icon: 'help', label: t('tabHelp'), badge: (S.helpRequests || []).filter(helpOpen).length } : null,
       { id: 'more', icon: curMore ? curMore.icon : 'more', label: curMore ? curMore.label : t('navMore'), act: 'more', on: inMore || ui.adm.moreOpen, expanded: !!ui.adm.moreOpen }
     ];
+    items = items.filter(Boolean);
     var html = '<div class="nav-wrap">' + iconNav(items, 'tab', tab, t('menu'));
     if (ui.adm.moreOpen) {
       html += '<div class="more-menu" role="menu">' + groups.map(function (g) {
@@ -1114,7 +1116,6 @@
       html += '<ul class="list">' + gaps.map(function (g) {
         var on = ui.adm.gap && !ui.adm.replacing && ui.adm.gap.key === g.from + '-' + g.to;
         return '<li class="gap"><span class="gap-time tnum">' + esc(rangeText(g.from, g.to)) + '</span><span class="gap-n">' + esc(t('shortLabel', g.count)) + '</span>' +
-          '<button type="button" class="btn btn-sm btn-ghost" data-act="helpfrom" data-f="' + g.from + '" data-t="' + g.to + '" data-n="' + g.count + '">' + esc(t('askHelp')) + '</button>' +
           '<button type="button" class="btn btn-sm' + (on ? ' btn-primary' : '') + '" aria-expanded="' + !!on + '" data-act="gap" data-f="' + g.from + '" data-t="' + g.to + '">' + esc(t('showCandidates')) + '</button></li>';
       }).join('') + '</ul>';
     }
@@ -1475,8 +1476,6 @@
     // 自店のクルーだけの充足率（ヘルプの勤務を除く）と、ヘルプを含めた充足率を分けて出す
     var ownRate = Math.round(St.rateOf(S, loc, dates, all.filter(function (a) { return !a.help; })) * 1000) / 10;
     var gapList = St.gapsOf(S, loc, dates, all).filter(function (g) { return g.to - g.from >= 60 && g.date >= S.today; });
-    var asked = (S.helpRequests || []).filter(function (r) { return r.fromLoc === loc && r.status === 'open'; });
-    var toAsk = gapList.filter(function (g) { return !asked.some(function (r) { return r.date === g.date && r.from === g.from && r.to === g.to; }); });
     var helpN = all.filter(function (a) { return a.help && a.date >= p.start && a.date <= p.end; }).length;
     html += '<section class="card"><h2 class="h2"><span class="step">3</span>' + esc(t('mkShort')) + '</h2>' +
       '<div class="rate-pair"><span><span class="muted small">' + esc(t('rateOwn')) + '</span><strong class="big">' + ownRate + '%</strong></span><span class="rate-arrow" aria-hidden="true">→</span>' +
@@ -1484,8 +1483,7 @@
       '<p class="muted small">' + esc(t('fillRateNote', Math.round(fHave / 4), Math.round(fNeed / 4))) + '</p>' +
       (gapList.length ? '<div class="btn-row">' +
         (me.role === 'corp' ? '<button type="button" class="btn btn-primary" data-act="mkhelpfill">' + esc(t('withStore', locName(loc), t('mkHelpFill'))) + '</button>' : '') +
-        (me.role !== 'corp' && toAsk.length ? '<button type="button" class="btn btn-primary" data-act="mkhelpask">' + esc(t('withStore', locName(loc), t('mkHelpAsk', toAsk.length))) + '</button>' : '') +
-        (me.role !== 'corp' && !toAsk.length ? '<span class="muted small">' + esc(t('mkHelpAsked', asked.length)) + '</span>' : '') + '</div>' : '') +
+        (me.role !== 'corp' ? '<span class="muted small">' + esc(t('mkGapsByGM')) + '</span>' : '') + '</div>' : '') +
       (shortDays ? '<p class="warn">' + esc(t('mkShortDays', shortDays, dates.length)) + '</p>' : '<p class="ok-line">' + esc(t('mkNoShort')) + '</p>') +
       '<div class="cal">' + grid + '</div><p class="legend small">' + esc(t('mkShortLegend')) + '</p></section>';
 
@@ -1884,53 +1882,12 @@
    *   GM  : ほかの店舗のスタッフのうち、その時間に希望がある人から選んで送る
    *         本人が「ヘルプを受けない」「月◯回まで（上限に達した）」にしている人は送れない
    */
+  // ヘルプ: GM が二次募集の状況（要請・応募）を見て、人を選んで送る画面。AM からの要請はなくした
   function helpView(me, locs) {
-    var isGM = me.role === 'corp';
-    var all = S.helpRequests || [];
-    var html = '';
-    if (isGM) html += gmHelpInbox(me);
-
-    // 要請を出す（店長は自分の店舗、GM は店舗を選んで）
-    var d = ui.adm.helpDraft;
-    if (!d || me.locationIds.indexOf(d.loc) < 0) d = ui.adm.helpDraft = { loc: ui.adm.loc, date: S.today, from: 1080, to: 1320, count: 1, note: '' };
-    var gaps = E.shortages(St.requirementsFor(S, d.loc, d.date), locAssign(d.loc), d.date);
-    html += '<section class="card" id="helpform"><h' + (isGM ? '2 class="h2"' : '1 class="h1"') + '>' + esc(isGM ? t('helpAskTitleGM') : t('helpAskTitle')) + '</h' + (isGM ? '2' : '1') + '><p class="muted small">' + esc(t('helpAskHelp')) + '</p>' +
-      (locs.length > 1 ? '<label class="lbl">' + esc(t('helpFromStore')) + sel('', 'data-act="hloc"', locs.map(function (l) { return '<option value="' + l.id + '"' + (l.id === d.loc ? ' selected' : '') + '>' + esc(locName(l.id)) + '</option>'; }).join('')) + '</label>' : '') +
-      '<label class="lbl">' + esc(t('date')) + '<input class="inp" type="date" data-act="hdate" value="' + esc(d.date) + '" min="' + esc(S.today) + '"></label>';
-    if (gaps.length) {
-      html += '<p class="lbl">' + esc(t('helpGaps')) + '</p><div class="chips">' + gaps.map(function (g) {
-        var on = g.from === d.from && g.to === d.to;
-        return '<button type="button" class="chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="hgap" data-f="' + g.from + '" data-t="' + g.to + '" data-n="' + g.count + '">' + esc(rangeText(g.from, g.to) + ' ' + t('shortLabel', g.count)) + '</button>';
-      }).join('') + '</div>';
-    } else html += '<p class="ok-line small">' + esc(t('noShortage')) + '</p>';
-    html += '<div class="range-row">' + sel('', 'data-act="hf" aria-label="' + esc(t('from')) + '"', timeOptions(d.from, 0, FROM_MAX)) + '〜' +
-      sel('', 'data-act="ht" aria-label="' + esc(t('to')) + '"', timeOptions(d.to, 30, TO_MAX)) +
-      '<span class="stepper"><button type="button" class="round round-sm" data-act="hcount" data-v="-1" aria-label="−"' + (d.count <= 1 ? ' disabled' : '') + '>−</button><span class="stp-n">' + d.count + '</span>' +
-      '<button type="button" class="round round-sm" data-act="hcount" data-v="1" aria-label="＋">＋</button></span><span class="muted small">' + esc(t('peopleUnit')) + '</span></div>' +
-      (d.to <= d.from ? '<p class="err">' + esc(t('errRange')) + '</p>' : '') +
-      '<p class="lbl">' + esc(t('helpDeadlineLbl')) + '</p>' + dtPicker('help:' + d.loc + d.date, d.deadlineAt || E.jstAt(d.date, 0), { min: S.today }) +
-      '<label class="lbl" for="hnote">' + esc(t('helpNote')) + '</label><textarea id="hnote" class="inp" rows="2" data-act="hnote" placeholder="' + esc(t('helpNotePh')) + '">' + esc(d.note) + '</textarea>' +
-      '<button type="button" class="btn btn-primary btn-block" data-act="hsend"' + (d.to > d.from ? '' : ' disabled') + '>' + esc(t('helpSendGM')) + '</button></section>';
-
-    // 送った要請（自分の店舗の分）
-    var sent = all.filter(function (r) { return me.locationIds.indexOf(r.fromLoc) >= 0; });
-    if (!isGM || sent.length) {
-      html += '<section class="card"><h2 class="h2">' + esc(isGM ? t('helpAllRequests') : t('helpSent')) + '</h2>';
-      if (!sent.length) html += '<p class="muted">' + esc(t('helpNone')) + '</p>';
-      sent.slice(0, 30).forEach(function (r) {
-        html += '<div class="shift-card help-card"><div class="row-between"><strong class="tnum">' + esc((locs.length > 1 ? locName(r.fromLoc) + '・' : '') + helpWhen(r)) + '</strong>' + helpStatus(r) + '</div>' +
-          '<p class="muted small">' + esc(t('peopleCount', r.count) + '・' + t('helpRequestedBy', r.createdBy) + '・' + t('helpDeadlineAt', fmtDL(helpDeadline(r)))) + '</p>' +
-          (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
-        (r.helpers || []).forEach(function (h) {
-          html += '<p class="small">✓ ' + esc(userById(h.uid).name + (isGM ? '（' + locName(h.viaLoc) + '）' : '')) + '</p>';
-        });
-        if (r.status === 'open' && !helpFilled(r)) html += '<div class="btn-row"><button type="button" class="btn btn-sm btn-ghost" data-act="hclose" data-id="' + r.id + '">' + esc(t('helpWithdraw')) + '</button></div>';
-        html += '</div>';
-      });
-      html += '</section>';
-    }
-    return html;
+    if (me.role === 'corp') return gmHelpInbox(me);
+    return tasksView(me);
   }
+
 
   // GM: 店長からのヘルプ要請と、送れるスタッフ
   function gmHelpInbox(me) {
@@ -1993,24 +1950,18 @@
   function tasksFor(me) {
     var tasks = [];
     var isGM = me.role === 'corp';
-    // ヘルプ要請（GM が対応する）
-    if (isGM) {
-      (S.helpRequests || []).filter(helpOpen).forEach(function (r) {
-        var days = (Date.parse(r.date) - Date.parse(S.today)) / 86400000;
-        tasks.push({ level: days <= 3 ? 'high' : 'mid', text: t('taskHelp', locName(r.fromLoc), helpWhen(r), r.count - (r.helpers || []).length), act: 'tab', v: 'help' });
-      });
-    }
+    // GM は「未提出」「埋まらない枠（二次募集）」を一括タスク（上のカード）で片づけるので、店舗ごとには出さない
     me.locationIds.forEach(function (loc) {
       var p = St.openPeriod(S, loc);
       var deadline = St.deadlineOf(S, loc, p);
       var staff = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === loc; });
       var missing = staff.filter(function (u) { var x = St.submissionFor(S, u.id, p); return !(x && x.submittedAt); }).length;
       var hoursLeft = (E.jstMs(deadline) - St.now()) / 3600000;
-      if (missing) tasks.push({ level: hoursLeft <= 72 ? 'high' : 'low', text: t('taskUnsubmitted', locName(loc), missing, fmtDL(deadline)), act: 'gosubs', v: loc });
+      if (missing && !isGM) tasks.push({ level: hoursLeft <= 72 ? 'high' : 'low', text: t('taskUnsubmitted', locName(loc), missing, fmtDL(deadline)), act: 'gosubs', v: loc });
       var all = locAssign(loc);
       // 締切を過ぎて、まだ始まっていない期間（確定待ち）: 期限超過の人・不足・未公開
       var closed = E.shiftPeriod(p, -1);
-      if (closed.start > S.today && St.isClosed(S, loc, closed)) {
+      if (!isGM && closed.start > S.today && St.isClosed(S, loc, closed)) {
         var lateN = staff.filter(function (u) { return St.submissionStatus(S, u, closed) === 'late'; }).length;
         if (lateN) tasks.push({ level: 'mid', text: t('taskLate', locName(loc), periodLabel(closed), lateN), act: 'gosubs', v: loc });
         var cShort = E.periodDates(closed).filter(function (d) { return E.shortages(St.requirementsFor(S, loc, d), all, d).length; }).length;
@@ -2025,10 +1976,6 @@
       if (fixedReq) tasks.push({ level: 'mid', text: t('taskFixedReq', locName(loc), fixedReq), act: 'gostaff', v: loc });
       var lateReq = S.requests.filter(function (r) { var u = userById(r.userId); return u && u.homeLocationId === loc && !r.done; }).length;
       if (lateReq) tasks.push({ level: 'mid', text: t('taskLateReq', locName(loc), lateReq), act: 'gosubs', v: loc });
-      if (!isGM) {
-        var mine = (S.helpRequests || []).filter(function (r) { return r.fromLoc === loc && helpOpen(r); }).length;
-        if (mine) tasks.push({ level: 'low', text: t('taskHelpWaiting', mine), act: 'tab', v: 'help' });
-      }
     });
     var order = { high: 0, mid: 1, low: 2 };
     return tasks.sort(function (a, b) { return order[a.level] - order[b.level]; });
@@ -2037,41 +1984,80 @@
    * GM のコマンド: 全店舗の仮シフトをまとめて組む（下書き。公開はしない）
    * 範囲は「店舗ごとの受付中の期間」か「月を全店舗そろえて」。結果は店舗ごとの件数と充足率
    */
+  /*
+   * GM の一括タスク（全店舗。上から順に押せばシフトが組める）
+   *   1. シフト希望の未提出 → 1ボタンで催促（締切前）・再回収（締切後）
+   *   2. 仮シフト → 1ボタンで 固定で入りたい人 → 店舗所属 → その時間帯に希望を出している人（ほかの店舗のヘルプ可能な人）
+   *   3. 埋まらない枠（希望のない枠）→ 1ボタンで二次募集。届いた応募でそのまま埋める
+   */
+  var gmCache = { rev: -1 };
+  function gmTargets() {
+    if (gmCache.rev !== S.rev || gmCache.now !== Math.floor(St.now() / 60000)) {
+      gmCache = { rev: S.rev, now: Math.floor(St.now() / 60000), chase: St.chaseTargets(S), second: St.secondTargets(S) };
+    }
+    return gmCache;
+  }
   function allStoresCard(me) {
     if (me.role !== 'corp') return '';
-    var o = ui.adm.allOpts = ui.adm.allOpts || { scope: 'open', clear: true, help: true };
-    var nextMonth = St.shiftMonth(S.currentMonth, 1);
-    var html = '<section class="card cmd-card" id="allstores"><h2 class="h2">' + icon('shift') + ' ' + esc(t('allTitle')) + '</h2><p class="muted small">' + esc(t('allHelp')) + '</p>' +
-      // 仮配置の優先順位（この順に進めれば充足率 100% を目指せる）
-      '<ol class="steps-list"><li>' + esc(t('allStep1')) + '</li><li>' + esc(t('allStep2')) + '</li><li>' + esc(t('allStep3')) + '</li><li>' + esc(t('allStep4')) + '</li></ol>' +
-      '<div class="seg seg-2">' + chip(o.scope === 'open', 'allscope', 'open', esc(t('allScopeOpen'))) + chip(o.scope === 'month', 'allscope', 'month', esc(t('allScopeMonth', ymLabel(nextMonth)))) + '</div>' +
+    var o = ui.adm.allOpts = ui.adm.allOpts || { clear: true };
+    var g = gmTargets();
+    var html = '<section class="card cmd-card" id="allstores"><h2 class="h2">' + icon('tasks') + ' ' + esc(t('gmTasksTitle')) + '</h2><p class="muted small">' + esc(t('gmTasksHelp')) + '</p>';
+
+    // 1. 未提出
+    var people = g.chase.reduce(function (n, x) { return n + x.uids.length; }, 0);
+    var sendable = g.chase.reduce(function (n, x) { return n + x.sendable.length; }, 0);
+    var nextAt = g.chase.filter(function (x) { return !x.sendable.length && x.nextAt; }).map(function (x) { return x.nextAt; }).sort(function (a, b) { return a - b; })[0];
+    html += '<div class="gm-task' + (people ? '' : ' done') + '"><p class="gm-task-head"><span class="step">1</span><strong>' + esc(t('gmChaseTitle')) + '</strong>' +
+      '<span class="tag ' + (people ? 'tag-ng' : 'tag-fixed') + '">' + esc(people ? t('peopleCount', people) : t('gmNone')) + '</span></p>';
+    if (people) {
+      var byLoc2 = {};
+      g.chase.forEach(function (x) { var k = x.loc + '|' + x.kind; byLoc2[k] = byLoc2[k] || { loc: x.loc, kind: x.kind, n: 0 }; byLoc2[k].n += x.uids.length; });
+      html += '<p class="small muted">' + Object.keys(byLoc2).map(function (k) { var x = byLoc2[k]; return esc(locName(x.loc) + ' ' + x.n + '（' + t(x.kind === 'recollect' ? 'gmKindRecollect' : 'gmKindRemind') + '）'); }).join('・') + '</p>' +
+        // 送れる人がいないとき: 催促は次回送信可能な時刻、再回収（1回だけ）は「提出待ち」
+        (sendable ? '' : '<p class="cooldown small">⏳ ' + esc(nextAt && isFinite(nextAt) ? t('cooldownAll', fmtDT(new Date(nextAt).toISOString())) : t('gmChaseWaiting')) + '</p>') +
+        '<button type="button" class="btn btn-primary btn-block" data-act="chaseall"' + (sendable ? '' : ' disabled') + '>' + esc(t('gmChaseBtn', sendable)) + '</button>';
+    }
+    html += '</div>';
+
+    // 2. 仮シフト
+    html += '<div class="gm-task"><p class="gm-task-head"><span class="step">2</span><strong>' + esc(t('allTitle')) + '</strong></p>' +
+      '<ol class="steps-list"><li>' + esc(t('allStep1')) + '</li><li>' + esc(t('allStep2')) + '</li><li>' + esc(t('allStep3')) + '</li></ol>' +
       '<label class="check"><input type="checkbox" data-act="allclear"' + (o.clear ? ' checked' : '') + '> ' + esc(t('allClear')) + '</label>' +
-      '<label class="check"><input type="checkbox" data-act="allhelp"' + (o.help ? ' checked' : '') + '> ' + esc(t('allHelpStage')) + '</label>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="allrun">' + esc(t('allRun', St.activeLocations(S).length)) + '</button>';
     var r = ui.adm.allResult;
     if (r) {
       html += '<p class="lbl">' + esc(t('allDone', r.total, fmtDT(r.at))) + '</p><ul class="list">' + r.stores.map(function (x) {
-        var pct = Math.round(x.rate * 1000) / 10;
+        var cur = Math.round(St.rateOf(S, x.loc, E.periodDates(x.period), S.assignments) * 1000) / 10;
         var own = Math.round((x.ownRate == null ? x.rate : x.ownRate) * 1000) / 10;
         return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodLabel(x.period)) + '</span></span>' +
-          '<span class="small tnum">' + esc(t('allRowCounts', x.added + x.fixed, x.help || 0)) + '</span><span class="tag ' + (pct >= 90 ? 'tag-fixed' : 'tag-ng') + '">' + esc(x.help ? t('allRowRate', own, pct) : t('fillRate', pct)) + '</span>' +
+          '<span class="tag ' + (cur >= 100 ? 'tag-fixed' : cur >= 90 ? '' : 'tag-ng') + '">' + esc(t('allRowRate', own, cur)) + '</span>' +
           '<button type="button" class="btn btn-sm" data-act="allopen" data-v="' + x.loc + '">' + esc(t('taskOpen')) + '</button></li>';
-      }).join('') + '</ul><p class="muted small">' + esc(t('allNote')) + '</p>';
-      // 4段目: 残りの不足を GM がヘルプ再募集 → 応募者で埋める。いまの充足率（目標 100%）
-      var now = r.stores.map(function (x) { return { loc: x.loc, rate: St.rateOf(S, x.loc, E.periodDates(x.period), S.assignments) }; });
-      var minRate = Math.min.apply(null, now.map(function (x) { return x.rate; }));
-      var pend = (S.helpRequests || []).filter(function (q) { return q.status === 'open' && (q.volunteers || []).some(function (v) { return v.status === 'pending'; }) && (q.helpers || []).length < q.count; }).length;
-      html += '<div class="sub-panel"><p class="lbl">' + esc(t('allStep4Title')) + '</p>' +
-        '<p class="small">' + esc(t('allNowRates', Math.round(minRate * 1000) / 10)) + '</p><p class="small tnum">' + now.map(function (x) { return esc(locName(x.loc) + ' ' + Math.round(x.rate * 1000) / 10 + '%'); }).join('　') + '</p>' +
-        '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="reinfo"' + (minRate >= 1 ? ' disabled' : '') + '>' + esc(t('reinfoBtn')) + '</button>' +
-        '<button type="button" class="btn" data-act="acceptvol"' + (pend ? '' : ' disabled') + '>' + esc(t('acceptVolBtn', pend)) + '</button></div>' +
-        (r.reinfo ? '<p class="muted small">' + esc(t('reinfoDone', r.reinfo.requests, r.reinfo.sent, r.reinfo.volunteered)) + '</p>' : '') + '</div>';
+      }).join('') + '</ul>';
     }
-    return html + '</section>';
+    html += '</div>';
+
+    // 3. 二次募集
+    var gaps = g.second.reduce(function (n, x) { return n + x.gaps; }, 0);
+    var hours = Math.round(g.second.reduce(function (n, x) { return n + x.hours; }, 0) * 10) / 10;
+    var pend = (S.helpRequests || []).filter(function (q) { return q.status === 'open' && q.date >= S.today && (q.volunteers || []).some(function (v) { return v.status === 'pending'; }) && (q.helpers || []).length < q.count; }).length;
+    html += '<div class="gm-task' + (gaps ? '' : ' done') + '"><p class="gm-task-head"><span class="step">3</span><strong>' + esc(t('gmSecondTitle')) + '</strong>' +
+      '<span class="tag ' + (gaps ? 'tag-ng' : 'tag-fixed') + '">' + esc(gaps ? t('gmGaps', gaps, hours) : t('gmNone')) + '</span></p>' +
+      '<p class="small muted">' + esc(t('gmSecondHelp')) + '</p>';
+    if (gaps) {
+      // 店舗ごとにまとめて出す（1店舗に期間が2つあっても1つに）
+      var byLoc = {};
+      g.second.forEach(function (x) { byLoc[x.loc] = (byLoc[x.loc] || 0) + x.gaps; });
+      html += '<p class="small muted">' + Object.keys(byLoc).map(function (k) { return esc(locName(k) + ' ' + byLoc[k]); }).join('・') + '</p>' +
+        '<button type="button" class="btn btn-primary btn-block" data-act="second">' + esc(t('gmSecondBtn', gaps)) + '</button>';
+    }
+    if (pend) html += '<button type="button" class="btn btn-block" data-act="acceptvol">' + esc(t('acceptVolBtn', pend)) + '</button>';
+    if (ui.adm.secondResult) html += '<p class="muted small">' + esc(ui.adm.secondResult) + '</p>';
+    return html + '</div></section>';
   }
+
   function tasksView(me) {
     var tasks = tasksFor(me);
-    var html = recollectCard(me) + allStoresCard(me) + '<section class="card"><h1 class="h1">' + esc(t('tabTasks')) + '</h1><p class="muted small">' + esc(me.role === 'corp' ? t('tasksHelpGM') : t('tasksHelpStore')) + '</p>';
+    var html = allStoresCard(me) + '<section class="card"><h1 class="h1">' + esc(me.role === 'corp' ? t('tasksStore') : t('tabTasks')) + '</h1><p class="muted small">' + esc(me.role === 'corp' ? t('tasksHelpGM') : t('tasksHelpStore')) + '</p>';
     if (!tasks.length) return html + '<p class="ok-line">' + esc(t('tasksNone')) + '</p></section>';
     html += '<ul class="list tasks">' + tasks.map(function (k) {
       return '<li class="task task-' + k.level + '"><span class="task-dot" aria-hidden="true"></span><span class="task-text">' + esc(k.text) + '</span>' +
@@ -2125,45 +2111,22 @@
       '<p class="muted small">' + esc(t('collApplyNote')) + '</p></section>';
     return html;
   }
-  // GM のタスクの一番上: 再回収（全店舗まとめて1ボタン）
-  function recollectCard(me) {
-    if (me.role !== 'corp') return '';
-    var targets = St.recollectTargets(S);
-    var people = targets.reduce(function (a, x) { return a + x.uids.length; }, 0);
-    var html = '<section class="card cmd-card" id="recollect"><h2 class="h2">' + icon('send') + ' ' + esc(t('recollectTitle')) + '</h2>';
-    if (!targets.length) {
-      // 次に再回収できるようになる時刻（いちばん近い締切）
-      var next = null;
-      St.activeLocations(S).forEach(function (l) { var dl = St.deadlineOf(S, l.id, St.openPeriod(S, l.id)); if (!next || dl < next) next = dl; });
-      return html + '<p class="muted small">' + esc(t('recollectNone', next ? fmtDL(next, true) : '—')) + '</p><button type="button" class="btn btn-block" disabled>' + esc(t('recollectBtn', 0, 0)) + '</button></section>';
-    }
-    var by = targets.map(function (x) { return x.by; }).sort()[0];
-    var until = targets.map(function (x) { return x.until; }).sort()[0];
-    html += '<p class="small">' + esc(t('recollectInfo', fmtDL(by, true), fmtDL(until, true))) + '</p>' +
-      (E.isPast(by, St.now()) ? '<p class="warn small">' + esc(t('recollectLate', fmtDL(by, true))) + '</p>' : '') +
-      '<ul class="list">' + targets.map(function (x) {
-        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodLabel(x.period)) + '</span></span><span class="tag tag-ng">' + esc(t('peopleCount', x.uids.length)) + '</span></li>';
-      }).join('') + '</ul>' +
-      '<button type="button" class="btn btn-primary btn-block" data-act="recollectall">' + esc(t('recollectBtn', targets.length, people)) + '</button></section>';
-    return html;
-  }
+
 
   // ---------- 効果測定（試験運用で見る数字） ----------
   function metricsRows(locs) {
-    var scope = ui.adm.metricsScope || 'open';
-    var month = St.shiftMonth(S.currentMonth, 1);
+    // 店舗ごとの受付中の期間（週・2週・月は店舗の設定どおり）
     return locs.map(function (l) {
-      var p = scope === 'month' ? E.periodOf('month', month + '-01') : St.openPeriod(S, l.id);
+      var p = St.openPeriod(S, l.id);
       return { loc: l.id, period: p, m: St.metrics(S, l.id, p) };
     });
   }
   function pct(x) { return Math.round(x * 1000) / 10 + '%'; }
   function hrs(x) { return x == null ? '—' : (Math.round(x * 10) / 10) + t('hoursUnit'); }
   function metricsView(locs) {
-    var scope = ui.adm.metricsScope || 'open';
     var rows = metricsRows(locs);
     var html = '<section class="card"><h1 class="h1">' + icon('overview') + ' ' + esc(t('tabMetrics')) + '</h1><p class="muted small">' + esc(t('metricsHelp')) + '</p>' +
-      '<div class="seg seg-2">' + chip(scope === 'open', 'metricsscope', 'open', esc(t('allScopeOpen'))) + chip(scope === 'month', 'metricsscope', 'month', esc(t('allScopeMonth', ymLabel(St.shiftMonth(S.currentMonth, 1))))) + '</div>' +
+
       '<div class="tbl-wrap"><table class="tbl metrics"><thead><tr><th scope="col">' + esc(t('store')) + '</th><th scope="col">' + esc(t('mSubmit')) + '</th><th scope="col">' + esc(t('rateOwn')) + '</th><th scope="col">' + esc(t('mRate')) + '</th><th scope="col">' + esc(t('mUnfilled')) + '</th><th scope="col">' + esc(t('mHelp')) + '</th><th scope="col">' + esc(t('mHelpLead')) + '</th><th scope="col">' + esc(t('mBuild')) + '</th></tr></thead><tbody>' +
       rows.map(function (r) {
         var m = r.m;
@@ -2431,7 +2394,7 @@
     NEED.dlsave = NEED.dlext = NEED.dlreset = NEED.lateall = NEED.lateone = 'periodUnit';
     if (NEED[act] && !canDo(NEED[act])) { ui.toast = t('noPerm'); render(); return; }
     // GM だけの操作（テストデータは、アカウントが1つも無いときだけ誰でも作り直せる）
-    var gmOnly = { tddel: 1, cdstep: 1, tdregen: S.users.length ? 1 : 0, recollectall: 1, reinfo: 1, acceptvol: 1, collapply: 1 };
+    var gmOnly = { tddel: 1, cdstep: 1, tdregen: S.users.length ? 1 : 0, recollectall: 1, reinfo: 1, acceptvol: 1, collapply: 1, chaseall: 1, second: 1, allrun: 1 };
     if (gmOnly[act] && !(me && me.role === 'corp')) { ui.toast = t('noPerm'); render(); return; }
 
     switch (act) {
@@ -2748,6 +2711,19 @@
       }
       case 'tdask': A.tdConfirm = v || null; break;
       case 'allscope': A.allOpts.scope = v; break;
+      case 'chaseall': {
+        var ch = St.chaseAll(S, me.name);
+        S = ch.state;
+        ui.toast = ch.ok ? t('gmChaseDone', ch.stores, ch.sent) + (ch.bot ? ' ' + t('botSubmitted', ch.bot) : '') : ch.stale ? t('staleBanner') : t('gmNone');
+        break;
+      }
+      case 'second': {
+        var sr = St.secondRecruit(S, me.name);
+        S = sr.state;
+        A.secondResult = sr.ok ? t('gmSecondDone', sr.requests, sr.sent, sr.volunteered, sr.placed) : null;
+        ui.toast = sr.ok ? t('gmSecondDone', sr.requests, sr.sent, sr.volunteered, sr.placed) : sr.stale ? t('staleBanner') : t('gmNone');
+        break;
+      }
       case 'recollectall': {
         var rc = St.recollectAll(S, me.name);
         S = rc.state;
@@ -2815,7 +2791,8 @@
         el.textContent = t('allRunning');
         setTimeout(function () {
           var o = A.allOpts;
-          var plan = St.planAll(S, { scope: o.scope, month: St.shiftMonth(S.currentMonth, 1), clear: o.clear, help: o.help });
+          // 店舗ごとの受付中の期間を、固定 → 店舗所属 → その時間帯に希望を出している人（ヘルプ可能）の順に埋める
+          var plan = St.planAll(S, { scope: 'open', clear: o.clear, help: true });
           var ok = commit(function (st) {
             if (o.clear) {
               var keep = {};
@@ -2824,7 +2801,7 @@
             }
             plan.add.forEach(function (a) { a.id = St.newId(st); a.status = 'draft'; st.assignments.push(a); });
             St.linkHelp(st, plan.add, 'gm');
-          }, { type: 'hAuto', loc: '*', detail: t('allTitle') + '（' + (o.scope === 'open' ? t('allScopeOpen') : ymLabel(St.shiftMonth(S.currentMonth, 1))) + '）+' + plan.add.length + (plan.removed ? ' / −' + plan.removed : '') });
+          }, { type: 'hAuto', loc: '*', detail: t('allTitle') + ' +' + plan.add.length + (plan.removed ? ' / −' + plan.removed : '') });
           if (ok) {
             A.allResult = { at: St.nowIso(), total: plan.add.length, stores: plan.stores };
             ui.toast = t('allToast', plan.add.length);
