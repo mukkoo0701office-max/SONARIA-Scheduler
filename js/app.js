@@ -268,6 +268,13 @@
     }).sort(function (a, b) { return a.date.localeCompare(b.date) || a.from - b.from; });
   }
   // 募集期間の表示名（月なら「2027年1月」、週・2週なら「12/14(月)〜12/20(日)」）
+  // 期間を「1月1日〜1月31日」の形で出す（どの期間の数字かを示すため。週・2週・月のどれでも同じ形）
+  function periodRange(p) {
+    var f = function (d) { return new Intl.DateTimeFormat(I.locale(), { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(new Date(d + 'T00:00:00Z')); };
+    return f(p.start) + '〜' + f(p.end);
+  }
+  // 充足率の表示（小数1桁）。切り捨てにして、空き枠が残っているのに「100%」と出ないようにする
+  function pctDown(rate) { return Math.floor(rate * 1000 + 1e-9) / 10; }
   function periodLabel(p) { return p.unit === 'month' ? ymLabel(p.start.slice(0, 7)) : fmtDate(p.start) + '〜' + fmtDate(p.end); }
   function unitLabel(u) { return t({ week: 'unitWeek', '2week': 'unit2Week', month: 'unitMonth' }[u]); }
   // 締切を過ぎていなければ入力できる
@@ -2021,15 +2028,16 @@
 
     // 2. 仮シフト
     html += '<div class="gm-task"><p class="gm-task-head"><span class="step">2</span><strong>' + esc(t('allTitle')) + '</strong></p>' +
+      '<p class="small muted">' + esc(t('allPeriodNote')) + '</p>' +
       '<ol class="steps-list"><li>' + esc(t('allStep1')) + '</li><li>' + esc(t('allStep2')) + '</li><li>' + esc(t('allStep3')) + '</li></ol>' +
       '<label class="check"><input type="checkbox" data-act="allclear"' + (o.clear ? ' checked' : '') + '> ' + esc(t('allClear')) + '</label>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="allrun">' + esc(t('allRun', St.activeLocations(S).length)) + '</button>';
     var r = ui.adm.allResult;
     if (r) {
       html += '<p class="lbl">' + esc(t('allDone', r.total, fmtDT(r.at))) + '</p><ul class="list">' + r.stores.map(function (x) {
-        var cur = Math.round(St.rateOf(S, x.loc, E.periodDates(x.period), S.assignments) * 1000) / 10;
-        var own = Math.round((x.ownRate == null ? x.rate : x.ownRate) * 1000) / 10;
-        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodLabel(x.period)) + '</span></span>' +
+        var cur = pctDown(St.rateOf(S, x.loc, E.periodDates(x.period), S.assignments));
+        var own = pctDown(x.ownRate == null ? x.rate : x.ownRate);
+        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodRange(x.period)) + '</span></span>' +
           '<span class="tag ' + (cur >= 100 ? 'tag-fixed' : cur >= 90 ? '' : 'tag-ng') + '">' + esc(t('allRowRate', own, cur)) + '</span>' +
           '<button type="button" class="btn btn-sm" data-act="allopen" data-v="' + x.loc + '">' + esc(t('taskOpen')) + '</button></li>';
       }).join('') + '</ul>';
@@ -2044,10 +2052,11 @@
       '<span class="tag ' + (gaps ? 'tag-ng' : 'tag-fixed') + '">' + esc(gaps ? t('gmGaps', gaps, hours) : t('gmNone')) + '</span></p>' +
       '<p class="small muted">' + esc(t('gmSecondHelp')) + '</p>';
     if (gaps) {
-      // 店舗ごとにまとめて出す（1店舗に期間が2つあっても1つに）
-      var byLoc = {};
-      g.second.forEach(function (x) { byLoc[x.loc] = (byLoc[x.loc] || 0) + x.gaps; });
-      html += '<p class="small muted">' + Object.keys(byLoc).map(function (k) { return esc(locName(k) + ' ' + byLoc[k]); }).join('・') + '</p>' +
+      // 店舗ごとに、どの期間の空き枠かを添えて出す（2の仮シフトと同じ期間。1店舗に1期間）
+      html += '<ul class="list second-list">' + g.second.map(function (x) {
+        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodRange(x.period)) + '</span></span>' +
+          '<span class="tag tag-ng">' + esc(t('gmGapsN', x.gaps)) + '</span></li>';
+      }).join('') + '</ul>' +
         '<button type="button" class="btn btn-primary btn-block" data-act="second">' + esc(t('gmSecondBtn', gaps)) + '</button>';
     }
     if (pend) html += '<button type="button" class="btn btn-block" data-act="acceptvol">' + esc(t('acceptVolBtn', pend)) + '</button>';

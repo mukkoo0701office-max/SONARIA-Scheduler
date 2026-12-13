@@ -484,12 +484,18 @@
     dates.forEach(function (d) { E.shortages(requirementsFor(state, loc, d), mine, d).forEach(function (g) { out.push({ date: d, from: g.from, to: g.to, count: g.count }); }); });
     return out;
   }
+  /*
+   * 店舗の「次に組む期間」（店舗ごとの受付中の期間）
+   * 全店舗の仮シフト（planAll）と二次募集（secondTargets）は、必ずこの同じ期間を見る
+   * → 画面の「充足率」と「二次募集の空き枠」が同じ店で食い違わない（充足率 100% なら空き枠は 0）
+   */
+  function planPeriod(state, loc) { return openPeriod(state, loc); }
   function planAll(state, opts) {
     opts = opts || {};
     var locs = activeLocations(state);
     var ng = ngFnFor(state);
     var targets = locs.map(function (l) {
-      var p = opts.scope === 'month' ? { id: 'month:' + opts.month + '-01', unit: 'month', start: opts.month + '-01', end: E.monthDates(opts.month).slice(-1)[0] } : openPeriod(state, l.id);
+      var p = opts.scope === 'month' ? { id: 'month:' + opts.month + '-01', unit: 'month', start: opts.month + '-01', end: E.monthDates(opts.month).slice(-1)[0] } : planPeriod(state, l.id);
       return { loc: l.id, period: p, dates: E.periodDates(p), fixed: 0, added: 0, rate: 0 };
     });
     var inTarget = function (a) { return targets.some(function (x) { return a.locationId === x.loc && a.date >= x.period.start && a.date <= x.period.end; }); };
@@ -1147,20 +1153,23 @@
   }
 
   /*
-   * 二次募集の対象: 仮シフトを組んだ期間（勤務が1件以上ある）の、埋まっていない枠
-   * 店舗ごとの受付中・確定待ちの期間（まだ始まっていない分）を見る
+   * 二次募集の対象: 店舗ごとの「次に組む期間」1つ（planPeriod。全店舗の仮シフトと同じ期間）の、今日以降の埋まっていない枠
+   *   仮シフトをまだ組んでいない（その期間に勤務が1件も無い）店舗は対象にしない
+   *   以前は近くの5期間（nearPeriods）を見ていたため、公開済みの今月の欠員まで数え、
+   *   仮シフトの充足率が 100% の店でも空き枠が出る・仮シフトを組む前から空き枠が出る、という食い違いがあった
+   *   公開済みの期間の欠員は、店舗のシフト表（日表示の不足）から埋める
    */
   function secondTargets(state) {
     var out = [];
+    var today = todayTokyo();
     activeLocations(state).forEach(function (l) {
-      nearPeriods(state, l.id, 5).forEach(function (p) {
-        if (p.end < todayTokyo()) return;
-        var dates = E.periodDates(p).filter(function (d) { return d >= todayTokyo(); });
-        var mine = state.assignments.filter(function (a) { return a.locationId === l.id && a.date >= p.start && a.date <= p.end; });
-        if (!mine.length) return; // 仮シフトをまだ組んでいない期間は二次募集しない
-        var gaps = gapsOf(state, l.id, dates, state.assignments);
-        if (gaps.length) out.push({ loc: l.id, period: p, gaps: gaps.length, hours: gaps.reduce(function (a, g) { return a + (g.to - g.from) * g.count; }, 0) / 60 });
-      });
+      var p = planPeriod(state, l.id);
+      if (p.end < today) return;
+      var dates = E.periodDates(p).filter(function (d) { return d >= today; });
+      var mine = state.assignments.filter(function (a) { return a.locationId === l.id && a.date >= p.start && a.date <= p.end; });
+      if (!mine.length) return; // 仮シフトをまだ組んでいない期間は二次募集しない
+      var gaps = gapsOf(state, l.id, dates, state.assignments);
+      if (gaps.length) out.push({ loc: l.id, period: p, gaps: gaps.length, hours: gaps.reduce(function (a, g) { return a + (g.to - g.from) * g.count; }, 0) / 60 });
     });
     return out;
   }
@@ -1193,6 +1202,7 @@
     PATTERNS: PATTERNS,
     CREW_COUNTS: CREW_COUNTS,
     planAll: planAll,
+    planPeriod: planPeriod,
     nightOneop: nightOneop,
     metrics: metrics,
     isBot: isBot,

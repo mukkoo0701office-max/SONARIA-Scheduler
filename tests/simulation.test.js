@@ -457,8 +457,8 @@ test('GM の1ボタン: 未提出は全店舗まとめて片づく（締切前�
 
 test('GM の1ボタン: 仮シフトを組んだあと、埋まらない枠の二次募集で応募者がそのまま入り、ほぼ100%になる', () => {
   const { Store, E, s } = setup();
-  // 仮シフトを組む前の期間（受付中の期間）は二次募集しない
-  assert.equal(Store.secondTargets(s).filter((x) => x.period.id === Store.openPeriod(s, x.loc).id).length, 0);
+  // 仮シフトを組む前は二次募集しない（公開済みの今月の欠員は数えない）
+  assert.equal(Store.secondTargets(s).length, 0);
   const plan = Store.planAll(s, { scope: 'open', clear: true, help: true });
   let st = Store.commit(s, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'gm'); }).state;
   const before = Store.secondTargets(st);
@@ -471,4 +471,35 @@ test('GM の1ボタン: 仮シフトを組んだあと、埋まらない枠の�
     assert.ok(rate >= 0.97, x.loc + ' ' + (rate * 100).toFixed(1));
   });
   st.assignments.forEach((a) => assert.equal(E.conflictsFor(st.assignments, a).length, 0));
+});
+
+test('二次募集の空き枠は、仮シフトの充足率と同じ期間（店舗ごとの次に組む期間1つ）で数える', () => {
+  const { Store, E, s } = setup();
+  const plan = Store.planAll(s, { scope: 'open', clear: true, help: true });
+  let st = Store.commit(s, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'gm'); }).state;
+  const check = (state) => {
+    const targets = Store.secondTargets(state);
+    // 1店舗に1期間だけ。期間は仮シフトと同じ
+    assert.equal(new Set(targets.map((x) => x.loc)).size, targets.length);
+    targets.forEach((x) => assert.equal(x.period.id, Store.planPeriod(state, x.loc).id, x.loc));
+    plan.stores.forEach((x) => {
+      assert.equal(x.period.id, Store.planPeriod(state, x.loc).id);
+      const dates = E.periodDates(x.period).filter((d) => d >= state.today);
+      const rate = Store.rateOf(state, x.loc, dates, state.assignments);
+      const t = targets.find((y) => y.loc === x.loc);
+      // 同じ店で充足率100%なら空き枠は0、空き枠0なら充足率100%
+      if (rate >= 1) assert.ok(!t, x.loc + ' は100%なのに空き枠 ' + (t && t.gaps));
+      else assert.ok(t && t.gaps > 0, x.loc + ' は ' + (rate * 100).toFixed(1) + '% なのに空き枠が0');
+    });
+  };
+  check(st);
+  // 100% の店がある状態でも確かめる（二次募集で埋めたあと）
+  st = Store.secondRecruit(st, 'GM').state;
+  check(st);
+  // 空き枠を1つ作ると、その店だけが対象になる
+  const x0 = plan.stores[0];
+  const victim = st.assignments.find((a) => a.locationId === x0.loc && a.date >= x0.period.start && a.date <= x0.period.end && a.date >= st.today);
+  st = Store.commit(st, (x) => { x.assignments = x.assignments.filter((a) => a.id !== victim.id); }).state;
+  check(st);
+  assert.ok(Store.secondTargets(st).some((y) => y.loc === x0.loc));
 });
