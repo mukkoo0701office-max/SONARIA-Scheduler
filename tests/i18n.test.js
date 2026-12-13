@@ -33,3 +33,16 @@ test('体験版の名前と入口の文言', () => {
   ['resetAll', 'clockPlusH', 'testCommands', 'tabTestData', 'demoBadge'].forEach((k) => assert.ok(!/テスト/.test(I.dict.ja[k]), k));
   assert.ok(!/\d/.test(I.dict.ja.botNote(195)), '人数を出さない');
 });
+
+test('お知らせの文言: 埋まった募集と期限切れを別の言葉で出す・未読の件数と「ほかN件」', () => {
+  const I = loadI18n();
+  I.languages.forEach((l) => {
+    const d = I.dict[l.code];
+    assert.notEqual(d.helpEndFilled, d.helpEndExpired('x'), l.code);
+    assert.ok(d.helpEndExpired('12月18日 24:00').includes('12月18日 24:00'));
+    assert.ok(d.noticeMore(97).includes('97'));
+    assert.ok(d.noticeUnreadN(100).includes('100'));
+  });
+  assert.ok(!/期限/.test(I.dict.ja.helpEndFilled), '人数がそろったときに「期限」と言わない');
+  assert.equal(I.dict.ja.helpDeadlinePassed, undefined);
+});

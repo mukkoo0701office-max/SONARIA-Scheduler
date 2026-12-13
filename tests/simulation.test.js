@@ -503,3 +503,26 @@ test('二次募集の空き枠は、仮シフトの充足率と同じ期間（�
   check(st);
   assert.ok(Store.secondTargets(st).some((y) => y.loc === x0.loc));
 });
+
+test('ヘルプ募集の状態: 人数がそろった募集と、期限が過ぎた募集を分ける（お知らせの文言を分けるため）', () => {
+  const { Store } = setup();
+  const now = NOW; // 2026-12-08 10:00
+  const base = { status: 'open', date: '2026-12-20', from: 1080, to: 1320, count: 1, deadlineAt: '2026-12-18T00:00:00+09:00', helpers: [], volunteers: [] };
+  assert.equal(Store.helpPhase(base, now), 'recruiting');
+  // 期限の前でも、人数がそろえば「埋まった」（期限切れではない）
+  assert.equal(Store.helpPhase(Object.assign({}, base, { helpers: [{ uid: 'c001' }] }), now), 'filled');
+  // 期限を過ぎた
+  assert.equal(Store.helpPhase(base, Date.parse('2026-12-18T00:00:00+09:00')), 'expired');
+  // その日を過ぎた
+  assert.equal(Store.helpPhase(Object.assign({}, base, { date: '2026-12-07', deadlineAt: null }), now), 'expired');
+  // 取り下げ
+  assert.equal(Store.helpPhase(Object.assign({}, base, { status: 'closed' }), now), 'withdrawn');
+  // 二次募集で埋まった要請は「埋まった」になる
+  const plan = Store.planAll(Store.load(), { scope: 'open', clear: true, help: true });
+  let st = Store.load();
+  st = Store.commit(st, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'GM'); }).state;
+  st = Store.secondRecruit(st, 'GM').state;
+  const filled = st.helpRequests.filter((r) => (r.helpers || []).length >= r.count);
+  assert.ok(filled.length > 0);
+  filled.forEach((r) => assert.equal(Store.helpPhase(r), r.status === 'open' ? 'filled' : 'withdrawn'));
+});

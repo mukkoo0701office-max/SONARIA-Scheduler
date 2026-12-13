@@ -467,7 +467,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 /* テスト用コマンド（どの画面の一番下にも） */
 .test-foot { margin-top: 8px; padding: 16px; border-top: 2px dashed var(--control); background: var(--subtle); display: grid; gap: 8px; max-width: none; }
 .test-foot > * { max-width: 560px; width: 100%; margin-left: auto; margin-right: auto; }
-.test-foot-title { margin: 0; font-weight: 700; color: var(--navy); }
+.test-foot-title { margin: 0 auto; font-weight: 700; color: var(--navy); } /* 左右 auto を残して、ほかの行と同じ中央の幅に置く */
 
 /* いま触っている店舗の帯（メニューの下・固定） */
 .ctx-bar { --store: var(--navy); display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px 6px 12px; background: #fff; border: 1px solid var(--line); border-left: 6px solid var(--store); border-radius: 12px; box-shadow: 0 2px 8px rgba(24,43,69,.06); }
@@ -513,3 +513,20 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .narrow.trial { margin-bottom: 0; }
 .narrow.trial-more { margin-top: 0; padding-top: 8px; padding-bottom: 8px; }
 .second-list { margin-top: 6px; }
+
+/* スタッフの未読のお知らせ（最大3件を1行ずつ。押すと開く。シフト希望のタブでは箱ごと1行に畳む） */
+.notice-box { min-width: 0; background: #fff; border: 2px solid var(--gold); border-radius: var(--radius-card); padding: 0 12px; }
+.notice-box[open] { padding-bottom: 6px; }
+.notice-box > summary.notice-box-head { gap: 8px; list-style: none; font-size: 14px; }
+.notice-box-title { flex: none; }
+.notice-mini-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.notice-mini-list li + li { border-top: 1px solid var(--line); }
+.notice-mini { min-width: 0; }
+.notice-mini summary, .notice-box > summary { min-width: 0; }
+.notice-mini summary { min-height: 44px; font-weight: 600; color: var(--ink); gap: 6px; list-style: none; }
+.notice-mini summary::-webkit-details-marker, .notice-box > summary::-webkit-details-marker { display: none; }
+.notice-mini summary::after, .notice-box > summary::after { content: ""; flex: none; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
+.notice-mini[open] summary::after, .notice-box[open] > summary::after { transform: rotate(-135deg); }
+.notice-mini-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.notice-mini-body { padding: 0 0 10px; }
+.notice-more { margin: 2px 0; }

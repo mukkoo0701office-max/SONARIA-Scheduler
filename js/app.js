@@ -324,7 +324,7 @@
     var r = (S.helpRequests || []).filter(function (x) { return x.id === m.meta.helpId; })[0];
     if (!r) return '';
     if ((r.helpers || []).some(function (h) { return h.uid === me.id; })) return '<p class="ok-line small">' + esc(t('helpYouAssigned')) + '</p>';
-    if (!helpRecruiting(r)) return '<p class="muted small">' + esc(t('helpDeadlinePassed', fmtDL(helpDeadline(r)))) + '</p>';
+    if (!helpRecruiting(r)) return '<p class="muted small">' + esc(helpEndText(r)) + '</p>';
     var mine = (r.volunteers || []).some(function (v) { return v.uid === me.id && v.status === 'pending'; });
     return '<p class="small">⏰ ' + esc(t('helpDeadlineAt', fmtDL(helpDeadline(r)))) + '</p><div class="btn-row tight">' + (mine ?
       '<span class="tag tag-fixed">' + esc(t('helpVolunteered')) + '</span><button type="button" class="btn btn-sm btn-ghost" data-act="hvolcancel" data-id="' + r.id + '">' + esc(t('helpVolunteerCancel')) + '</button>' :
@@ -337,11 +337,9 @@
     var html = '<div class="nav-wrap">' + iconNav(tabs.map(function (x) {
       return { id: x[0], icon: ic[x[0]], label: t(x[1]), badge: x[0] === 'settings' && unread.length ? unread.length : 0 };
     }), 'etab', ui.emp.tab, t('menu')) + '</div>';
-    // 管理者からのお知らせ（未読）はどの画面でも上に出す
-    unread.forEach(function (m) {
-      html += '<div class="notice" role="status"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDT(m.at))) + '</p><p class="notice-text">' + esc(m.text) + '</p>' + helpReply(me, m) +
-        '<button type="button" class="btn btn-sm" data-act="msgread" data-id="' + m.id + '">' + esc(t('markRead')) + '</button></div>';
-    });
+    // 管理者からのお知らせ（未読）はどの画面でも上に出す。ただし新しい順に最大3件を1行ずつ（押すと開く）にし、
+    // 残りは個人設定のお知らせへ回す（二次募集などで数十件届いても、希望のカレンダーが1画面目に見えるように）
+    if (unread.length) html += noticeBox(me, unread);
     if (ui.emp.tab === 'wish') html += wishView(me);
     else if (ui.emp.tab === 'mine') html += mineView(me);
     else if (ui.emp.tab === 'store') html += staffStoreView(me);
@@ -601,6 +599,28 @@
   function targetText(prof) {
     function v(x) { return x == null || x === '' ? '—' : x; }
     return t('targetLine', v(prof.monthDays), v(prof.monthHours), v(prof.weekDays), v(prof.weekHours));
+  }
+
+  var NOTICE_TOP = 3;
+  /*
+   * 未読のお知らせの箱。新しい順に最大3件を1行ずつ（押すと中身が開く）。残りは「ほかN件を見る」で個人設定のお知らせへ
+   * シフト希望のタブでは箱を1行に畳んでおく（希望のカレンダーが1画面目に見えるように）。押せば開く
+   */
+  function noticeBox(me, unread) {
+    var list = unread.slice().sort(function (a, b) { return Date.parse(b.at) - Date.parse(a.at); });
+    var boxOpen = ui.emp.noticeBoxOpen != null ? ui.emp.noticeBoxOpen : ui.emp.tab !== 'wish';
+    var html = '<details class="notice-box"' + (boxOpen ? ' open' : '') + '><summary class="notice-box-head" data-act="noticebox">' +
+      '<span class="notice-box-title">' + esc(t('noticeUnreadN', list.length)) + '</span>' +
+      (boxOpen ? '' : '<span class="notice-mini-text muted">' + esc(list[0].text) + '</span>') + '</summary><ul class="notice-mini-list">';
+    list.slice(0, NOTICE_TOP).forEach(function (m) {
+      var open = ui.emp.noticeOpen === m.id;
+      html += '<li><details class="notice-mini"' + (open ? ' open' : '') + '><summary data-act="noticeopen" data-v="' + esc(m.id) + '"><span class="notice-mini-text">' + esc(m.text) + '</span></summary>' +
+        '<div class="notice-mini-body"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDT(m.at))) + '</p><p class="notice-text">' + esc(m.text) + '</p>' + helpReply(me, m) +
+        '<button type="button" class="btn btn-sm" data-act="msgread" data-id="' + m.id + '">' + esc(t('markRead')) + '</button></div></details></li>';
+    });
+    html += '</ul>';
+    if (list.length > NOTICE_TOP) html += '<button type="button" class="btn btn-sm btn-ghost notice-more" data-act="etab" data-v="settings">' + esc(t('noticeMore', list.length - NOTICE_TOP)) + '</button>';
+    return html + '</details>';
   }
 
   // ON/OFF スイッチ（role="switch"）
@@ -1897,8 +1917,13 @@
   }
   function helpWhen(r) { return fmtDate(r.date) + ' ' + rangeText(r.from, r.to); }
   // 募集期限（クルーが応募できる期限）。期限を過ぎると自動で応募を止める（GM が直接送ることはできる）
-  function helpDeadline(r) { return r.deadlineAt || E.jstAt(r.date, r.from); }
-  function helpRecruiting(r) { return helpOpen(r) && !E.isPast(helpDeadline(r), St.now()); }
+  function helpDeadline(r) { return St.helpDeadlineOf(r); }
+  function helpRecruiting(r) { return St.helpPhase(r, St.now()) === 'recruiting'; }
+  // 募集が終わったときの文言。「人数がそろった」と「期限が過ぎた」を分ける（期限の前に締め切ったのに「期限終了」と読めないように）
+  function helpEndText(r) {
+    var ph = St.helpPhase(r, St.now());
+    return ph === 'filled' ? t('helpEndFilled') : ph === 'withdrawn' ? t('helpEndWithdrawn') : t('helpEndExpired', fmtDL(helpDeadline(r)));
+  }
 
   /*
    * ヘルプ要請の流れ
@@ -1923,7 +1948,7 @@
       html += '<div class="shift-card help-card"><div class="row-between"><strong>' + esc(locName(r.fromLoc)) + '</strong>' + helpStatus(r) + '</div>' +
         '<p class="tnum"><strong>' + esc(helpWhen(r)) + '</strong>・' + esc(t('helpLeft', left)) + '</p>' +
         '<p class="muted small">' + esc(t('helpRequestedBy', r.createdBy) + '・' + fmtDT(r.at)) + '</p>' +
-        '<p class="small ' + (helpRecruiting(r) ? '' : 'warn') + '">⏰ ' + esc(helpRecruiting(r) ? t('helpDeadlineAt', fmtDL(helpDeadline(r))) : t('helpDeadlinePassed', fmtDL(helpDeadline(r)))) + '</p>' +
+        '<p class="small ' + (helpRecruiting(r) ? '' : 'warn') + '">⏰ ' + esc(helpRecruiting(r) ? t('helpDeadlineAt', fmtDL(helpDeadline(r))) : helpEndText(r)) + '</p>' +
         (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
       (r.helpers || []).forEach(function (h) { html += '<p class="small">✓ ' + esc(userById(h.uid).name + '（' + locName(h.viaLoc) + '）') + '</p>'; });
       // 応募してきたクルー（GM が選んで送る）
@@ -2448,7 +2473,10 @@
       }
 
       // ---- 従業員 ----
-      case 'etab': M.tab = v; break;
+      case 'etab': M.tab = v; M.noticeBoxOpen = null; window.scrollTo(0, 0); break;
+      // お知らせの1行を開く・閉じる（描き直しても開いたままにする）
+      case 'noticeopen': ev.preventDefault(); M.noticeOpen = M.noticeOpen === v ? null : v; break;
+      case 'noticebox': ev.preventDefault(); M.noticeBoxOpen = !(M.noticeBoxOpen != null ? M.noticeBoxOpen : M.tab !== 'wish'); break;
       case 'stamp': M.stamp = v; break;
       case 'wishreset': {
         var rp = empPeriod(me);

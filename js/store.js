@@ -1238,6 +1238,20 @@
     return { ok: r.ok || a.ok, requests: r.requests || 0, sent: r.sent || 0, volunteered: r.volunteered || 0, placed: a.placed || 0, state: a.state || st };
   }
 
+  /*
+   * ヘルプ募集の状態（お知らせ・画面で「埋まった」と「期限切れ」を別の言葉で出すため）
+   *   withdrawn: 取り下げ / filled: 人数がそろった / expired: 募集期限（またはその日）を過ぎた / recruiting: 募集中
+   * 募集期限が無い要請は、その日の開始時刻を期限とみなす
+   */
+  function helpDeadlineOf(r) { return r.deadlineAt || E.jstAt(r.date, r.from); }
+  function helpPhase(r, nowMs) {
+    var at = nowMs == null ? now() : nowMs;
+    if (r.status !== 'open') return 'withdrawn';
+    if ((r.helpers || []).length >= r.count) return 'filled';
+    if (r.date < E.jstParts(at).date || E.isPast(helpDeadlineOf(r), at)) return 'expired';
+    return 'recruiting';
+  }
+
   function addAudit(state, audit) {
     if (!audit) return;
     audit.at = nowIso();
@@ -1253,6 +1267,8 @@
     CREW_COUNTS: CREW_COUNTS,
     planAll: planAll,
     planPeriod: planPeriod,
+    helpPhase: helpPhase,
+    helpDeadlineOf: helpDeadlineOf,
     COMPANY: COMPANY,
     shortName: shortName,
     nightOneop: nightOneop,
