@@ -1,5 +1,5 @@
 /*
- * SONARIA Scheduler — 画面
+ * STRAURA シフト管理（体験版）— 画面
  * 状態を持つのは S（保存されるデータ）と ui（画面の状態）だけ。操作のたびに全体を描き直す
  * 操作は data-act 属性で受け取る（イベントの委譲）
  * 仕様: docs/SHIFT_STAMP_AND_VIEWS_SPEC.md
@@ -60,13 +60,17 @@
     return new Intl.DateTimeFormat(I.locale(), { timeZone: 'UTC', year: 'numeric', month: 'long' }).format(new Date(ym + '-01T00:00:00Z'));
   }
   function wdName(w) { return t('weekdaysShort')[(w + 6) % 7]; }
-  // 店舗名: 画面では「すき家 」を省いた短い名前、店舗マスターでは正式名称（locFull）
+  // 店舗名: 画面では会社名（デモ食堂 / Demo Diner）を省いた短い名前、店舗マスターでは正式名称（locFull）
   function locFull(id) {
     if (id === 'hq') return S.templates.hq.name[I.lang] || S.templates.hq.name.ja;
     var l = St.locationById(S, id);
     return l ? (l.name[I.lang] || l.name.ja) : id;
   }
-  function locName(id) { return locFull(id).replace(/^すき家\s*/, ''); }
+  function locName(id) {
+    var n = locFull(id);
+    [St.COMPANY.ja, St.COMPANY.en].forEach(function (c) { if (n.indexOf(c + ' ') === 0) n = n.slice(c.length + 1); });
+    return n;
+  }
   /*
    * 日時の表示（日本時間）。期限・予定・通知・履歴はすべて時刻まで出す
    *   fmtDT: 2026年12月10日(木) 12:45 / fmtDL: 期限用。0:00 ちょうどは前日の「24:00」で出す
@@ -165,7 +169,7 @@
       '<div class="btn-row tight"><button type="button" class="btn btn-sm" data-act="clock" data-v="1">' + esc(t('clockPlusH')) + '</button><button type="button" class="btn btn-sm" data-act="clock" data-v="24">' + esc(t('clockPlusD')) + '</button>' +
       (nx ? '<button type="button" class="btn btn-sm" data-act="clock" data-v="next">' + esc(t('clockNext', fmtDT(new Date(nx).toISOString()))) + '</button>' : '') +
       (off ? '<button type="button" class="btn btn-sm btn-ghost" data-act="clock" data-v="reset">' + esc(t('clockReset')) + '</button>' : '') + '</div></div>';
-    return '<footer class="foot test-foot"><p class="test-foot-title">🧪 ' + esc(t('testCommands')) + '</p>' + clock +
+    return '<footer class="foot test-foot"><p class="test-foot-title">' + esc(t('testCommands')) + '</p>' + clock +
       (ask ? '<p class="small"><strong>' + esc(t('resetAllConfirm')) + '</strong></p><div class="btn-row">' +
         '<button type="button" class="btn btn-danger" data-act="resetall">' + esc(t('resetAllDo')) + '</button>' +
         '<button type="button" class="btn btn-ghost" data-act="resetask" data-v="">' + esc(t('cancel')) + '</button></div>' :
@@ -177,7 +181,7 @@
       return '<option value="' + l.code + '"' + (l.code === I.lang ? ' selected' : '') + '>' + esc(l.label) + '</option>';
     }).join('');
     return '<header class="top"><div class="top-in">' +
-      '<p class="brand">SONARIA <span>Scheduler</span></p>' +
+      '<p class="brand">STRAURA <span>' + esc(t('brandSub')) + '</span></p>' +
       '<span class="badge-demo">' + esc(t('demoBadge')) + '</span>' +
       '<div class="top-right">' +
       '<label class="sr-only" for="lang">' + esc(t('language')) + '</label>' +
@@ -242,10 +246,19 @@
     var byStore = {};
     testers.filter(function (u) { return !u.isTester || (!u.manualNo && !St.isBot(u)); }).forEach(function (u) { (byStore[u.homeLocationId] = byStore[u.homeLocationId] || []).push(u); });
     var bots = testers.filter(function (u) { return St.isBot(u); }).length;
-    return '<section class="card narrow">' +
-      '<h1 class="h1">' + esc(t('loginTitle')) + '</h1>' +
-      '<p class="muted">' + esc(t('loginHelp')) + '</p>' +
-      (St.isTestEnv() ? '<p class="tag tag-draft">' + esc(t('testEnvBadge')) + '</p>' : '') +
+    // 体験の入口: 店長（GM のテスター）とスタッフ（テスター1）に1タップで入る。ほかの人の選択は畳んでおく
+    var gm = trialUser('gm');
+    var staff = trialUser('staff');
+    return '<section class="card narrow trial">' +
+      '<h1 class="h1">' + esc(t('trialTitle')) + '</h1>' +
+      '<div class="trial-btns">' +
+      (gm ? '<button type="button" class="btn btn-primary trial-btn" data-act="trial" data-v="gm">' + icon('tasks') + '<span>' + esc(t('trialGM')) + '</span></button>' : '') +
+      (staff ? '<button type="button" class="btn btn-primary trial-btn" data-act="trial" data-v="staff">' + icon('wish') + '<span>' + esc(t('trialStaff')) + '</span></button>' : '') +
+      '</div>' +
+      '<ul class="trial-notes"><li>' + esc(t('trialNoteGM')) + '</li><li>' + esc(t('trialNoteStaff')) + '</li><li>' + esc(t('trialNoteData')) + '</li></ul>' +
+      '</section>' +
+      '<section class="card narrow trial-more"><details><summary>' + esc(t('trialOther')) + '</summary>' +
+      '<p class="muted small">' + esc(t('loginHelp')) + '</p>' +
       '<label class="lbl" for="acct">' + esc(t('account')) + '</label>' +
       '<select id="acct" class="sel">' +
       '<optgroup label="' + esc(t('groupAdmins')) + '">' + admins.map(opt).join('') + '</optgroup>' +
@@ -253,8 +266,12 @@
       Object.keys(byStore).map(function (lid) { return '<optgroup label="' + esc(t('crew') + '・' + locName(lid)) + '">' + byStore[lid].map(opt).join('') + '</optgroup>'; }).join('') +
       '</select>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="login">' + esc(t('enter')) + '</button>' +
-      (bots ? '<p class="muted small">🤖 ' + esc(t('botNote', bots)) + '</p>' : '') +
-      '</section>';
+      (bots ? '<p class="muted small">' + esc(t('botNote', bots)) + '</p>' : '') +
+      '</details></section>';
+  }
+  // 体験の入口のアカウント: 店長 = GM のテスター、スタッフ = 手で操作するテスター1
+  function trialUser(kind) {
+    return S.users.filter(function (u) { return kind === 'gm' ? u.role === 'corp' && u.isTester : u.role === 'employee' && u.manualNo === 1; })[0] || null;
   }
 
   // =====================================================================
@@ -268,6 +285,13 @@
     }).sort(function (a, b) { return a.date.localeCompare(b.date) || a.from - b.from; });
   }
   // 募集期間の表示名（月なら「2027年1月」、週・2週なら「12/14(月)〜12/20(日)」）
+  // 期間を「1月1日〜1月31日」の形で出す（どの期間の数字かを示すため。週・2週・月のどれでも同じ形）
+  function periodRange(p) {
+    var f = function (d) { return new Intl.DateTimeFormat(I.locale(), { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(new Date(d + 'T00:00:00Z')); };
+    return f(p.start) + t('rangeSep') + f(p.end);
+  }
+  // 充足率の表示（小数1桁）。切り捨てにして、空き枠が残っているのに「100%」と出ないようにする
+  function pctDown(rate) { return Math.floor(rate * 1000 + 1e-9) / 10; }
   function periodLabel(p) { return p.unit === 'month' ? ymLabel(p.start.slice(0, 7)) : fmtDate(p.start) + '〜' + fmtDate(p.end); }
   function unitLabel(u) { return t({ week: 'unitWeek', '2week': 'unit2Week', month: 'unitMonth' }[u]); }
   // 締切を過ぎていなければ入力できる
@@ -300,7 +324,7 @@
     var r = (S.helpRequests || []).filter(function (x) { return x.id === m.meta.helpId; })[0];
     if (!r) return '';
     if ((r.helpers || []).some(function (h) { return h.uid === me.id; })) return '<p class="ok-line small">' + esc(t('helpYouAssigned')) + '</p>';
-    if (!helpRecruiting(r)) return '<p class="muted small">' + esc(t('helpDeadlinePassed', fmtDL(helpDeadline(r)))) + '</p>';
+    if (!helpRecruiting(r)) return '<p class="muted small">' + esc(helpEndText(r)) + '</p>';
     var mine = (r.volunteers || []).some(function (v) { return v.uid === me.id && v.status === 'pending'; });
     return '<p class="small">⏰ ' + esc(t('helpDeadlineAt', fmtDL(helpDeadline(r)))) + '</p><div class="btn-row tight">' + (mine ?
       '<span class="tag tag-fixed">' + esc(t('helpVolunteered')) + '</span><button type="button" class="btn btn-sm btn-ghost" data-act="hvolcancel" data-id="' + r.id + '">' + esc(t('helpVolunteerCancel')) + '</button>' :
@@ -313,11 +337,9 @@
     var html = '<div class="nav-wrap">' + iconNav(tabs.map(function (x) {
       return { id: x[0], icon: ic[x[0]], label: t(x[1]), badge: x[0] === 'settings' && unread.length ? unread.length : 0 };
     }), 'etab', ui.emp.tab, t('menu')) + '</div>';
-    // 管理者からのお知らせ（未読）はどの画面でも上に出す
-    unread.forEach(function (m) {
-      html += '<div class="notice" role="status"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDT(m.at))) + '</p><p class="notice-text">' + esc(m.text) + '</p>' + helpReply(me, m) +
-        '<button type="button" class="btn btn-sm" data-act="msgread" data-id="' + m.id + '">' + esc(t('markRead')) + '</button></div>';
-    });
+    // 管理者からのお知らせ（未読）はどの画面でも上に出す。ただし新しい順に最大3件を1行ずつ（押すと開く）にし、
+    // 残りは個人設定のお知らせへ回す（二次募集などで数十件届いても、希望のカレンダーが1画面目に見えるように）
+    if (unread.length) html += noticeBox(me, unread);
     if (ui.emp.tab === 'wish') html += wishView(me);
     else if (ui.emp.tab === 'mine') html += mineView(me);
     else if (ui.emp.tab === 'store') html += staffStoreView(me);
@@ -577,6 +599,28 @@
   function targetText(prof) {
     function v(x) { return x == null || x === '' ? '—' : x; }
     return t('targetLine', v(prof.monthDays), v(prof.monthHours), v(prof.weekDays), v(prof.weekHours));
+  }
+
+  var NOTICE_TOP = 3;
+  /*
+   * 未読のお知らせの箱。新しい順に最大3件を1行ずつ（押すと中身が開く）。残りは「ほかN件を見る」で個人設定のお知らせへ
+   * シフト希望のタブでは箱を1行に畳んでおく（希望のカレンダーが1画面目に見えるように）。押せば開く
+   */
+  function noticeBox(me, unread) {
+    var list = unread.slice().sort(function (a, b) { return Date.parse(b.at) - Date.parse(a.at); });
+    var boxOpen = ui.emp.noticeBoxOpen != null ? ui.emp.noticeBoxOpen : ui.emp.tab !== 'wish';
+    var html = '<details class="notice-box"' + (boxOpen ? ' open' : '') + '><summary class="notice-box-head" data-act="noticebox">' +
+      '<span class="notice-box-title">' + esc(t('noticeUnreadN', list.length)) + '</span>' +
+      (boxOpen ? '' : '<span class="notice-mini-text muted">' + esc(list[0].text) + '</span>') + '</summary><ul class="notice-mini-list">';
+    list.slice(0, NOTICE_TOP).forEach(function (m) {
+      var open = ui.emp.noticeOpen === m.id;
+      html += '<li><details class="notice-mini"' + (open ? ' open' : '') + '><summary data-act="noticeopen" data-v="' + esc(m.id) + '"><span class="notice-mini-text">' + esc(m.text) + '</span></summary>' +
+        '<div class="notice-mini-body"><p class="notice-from">' + esc(t('noticeFrom', m.fromName, fmtDT(m.at))) + '</p><p class="notice-text">' + esc(m.text) + '</p>' + helpReply(me, m) +
+        '<button type="button" class="btn btn-sm" data-act="msgread" data-id="' + m.id + '">' + esc(t('markRead')) + '</button></div></details></li>';
+    });
+    html += '</ul>';
+    if (list.length > NOTICE_TOP) html += '<button type="button" class="btn btn-sm btn-ghost notice-more" data-act="etab" data-v="settings">' + esc(t('noticeMore', list.length - NOTICE_TOP)) + '</button>';
+    return html + '</details>';
   }
 
   // ON/OFF スイッチ（role="switch"）
@@ -1873,8 +1917,13 @@
   }
   function helpWhen(r) { return fmtDate(r.date) + ' ' + rangeText(r.from, r.to); }
   // 募集期限（クルーが応募できる期限）。期限を過ぎると自動で応募を止める（GM が直接送ることはできる）
-  function helpDeadline(r) { return r.deadlineAt || E.jstAt(r.date, r.from); }
-  function helpRecruiting(r) { return helpOpen(r) && !E.isPast(helpDeadline(r), St.now()); }
+  function helpDeadline(r) { return St.helpDeadlineOf(r); }
+  function helpRecruiting(r) { return St.helpPhase(r, St.now()) === 'recruiting'; }
+  // 募集が終わったときの文言。「人数がそろった」と「期限が過ぎた」を分ける（期限の前に締め切ったのに「期限終了」と読めないように）
+  function helpEndText(r) {
+    var ph = St.helpPhase(r, St.now());
+    return ph === 'filled' ? t('helpEndFilled') : ph === 'withdrawn' ? t('helpEndWithdrawn') : t('helpEndExpired', fmtDL(helpDeadline(r)));
+  }
 
   /*
    * ヘルプ要請の流れ
@@ -1899,7 +1948,7 @@
       html += '<div class="shift-card help-card"><div class="row-between"><strong>' + esc(locName(r.fromLoc)) + '</strong>' + helpStatus(r) + '</div>' +
         '<p class="tnum"><strong>' + esc(helpWhen(r)) + '</strong>・' + esc(t('helpLeft', left)) + '</p>' +
         '<p class="muted small">' + esc(t('helpRequestedBy', r.createdBy) + '・' + fmtDT(r.at)) + '</p>' +
-        '<p class="small ' + (helpRecruiting(r) ? '' : 'warn') + '">⏰ ' + esc(helpRecruiting(r) ? t('helpDeadlineAt', fmtDL(helpDeadline(r))) : t('helpDeadlinePassed', fmtDL(helpDeadline(r)))) + '</p>' +
+        '<p class="small ' + (helpRecruiting(r) ? '' : 'warn') + '">⏰ ' + esc(helpRecruiting(r) ? t('helpDeadlineAt', fmtDL(helpDeadline(r))) : helpEndText(r)) + '</p>' +
         (r.note ? '<p class="req-text">' + esc(r.note) + '</p>' : '');
       (r.helpers || []).forEach(function (h) { html += '<p class="small">✓ ' + esc(userById(h.uid).name + '（' + locName(h.viaLoc) + '）') + '</p>'; });
       // 応募してきたクルー（GM が選んで送る）
@@ -1997,6 +2046,10 @@
     }
     return gmCache;
   }
+  // GM の一括タスクの店舗の行: 1行目に店名、2行目に期間（どの店も同じ形。右の札・ボタンは all-side にまとめる）
+  function allName(x) {
+    return '<span class="li-name"><span class="all-store">' + esc(locName(x.loc)) + '</span><span class="all-period muted small">' + esc(periodRange(x.period)) + '</span></span>';
+  }
   function allStoresCard(me) {
     if (me.role !== 'corp') return '';
     var o = ui.adm.allOpts = ui.adm.allOpts || { clear: true };
@@ -2021,17 +2074,18 @@
 
     // 2. 仮シフト
     html += '<div class="gm-task"><p class="gm-task-head"><span class="step">2</span><strong>' + esc(t('allTitle')) + '</strong></p>' +
+      '<p class="small muted">' + esc(t('allPeriodNote')) + '</p>' +
       '<ol class="steps-list"><li>' + esc(t('allStep1')) + '</li><li>' + esc(t('allStep2')) + '</li><li>' + esc(t('allStep3')) + '</li></ol>' +
       '<label class="check"><input type="checkbox" data-act="allclear"' + (o.clear ? ' checked' : '') + '> ' + esc(t('allClear')) + '</label>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="allrun">' + esc(t('allRun', St.activeLocations(S).length)) + '</button>';
     var r = ui.adm.allResult;
     if (r) {
       html += '<p class="lbl">' + esc(t('allDone', r.total, fmtDT(r.at))) + '</p><ul class="list">' + r.stores.map(function (x) {
-        var cur = Math.round(St.rateOf(S, x.loc, E.periodDates(x.period), S.assignments) * 1000) / 10;
-        var own = Math.round((x.ownRate == null ? x.rate : x.ownRate) * 1000) / 10;
-        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodLabel(x.period)) + '</span></span>' +
-          '<span class="tag ' + (cur >= 100 ? 'tag-fixed' : cur >= 90 ? '' : 'tag-ng') + '">' + esc(t('allRowRate', own, cur)) + '</span>' +
-          '<button type="button" class="btn btn-sm" data-act="allopen" data-v="' + x.loc + '">' + esc(t('taskOpen')) + '</button></li>';
+        var cur = pctDown(St.rateOf(S, x.loc, E.periodDates(x.period), S.assignments));
+        var own = pctDown(x.ownRate == null ? x.rate : x.ownRate);
+        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span>' + allName(x) +
+          '<span class="all-side"><span class="tag ' + (cur >= 100 ? 'tag-fixed' : cur >= 90 ? '' : 'tag-ng') + '">' + esc(t('allRowRate', own, cur)) + '</span>' +
+          '<button type="button" class="btn btn-sm" data-act="allopen" data-v="' + x.loc + '">' + esc(t('taskOpen')) + '</button></span></li>';
       }).join('') + '</ul>';
     }
     html += '</div>';
@@ -2044,10 +2098,11 @@
       '<span class="tag ' + (gaps ? 'tag-ng' : 'tag-fixed') + '">' + esc(gaps ? t('gmGaps', gaps, hours) : t('gmNone')) + '</span></p>' +
       '<p class="small muted">' + esc(t('gmSecondHelp')) + '</p>';
     if (gaps) {
-      // 店舗ごとにまとめて出す（1店舗に期間が2つあっても1つに）
-      var byLoc = {};
-      g.second.forEach(function (x) { byLoc[x.loc] = (byLoc[x.loc] || 0) + x.gaps; });
-      html += '<p class="small muted">' + Object.keys(byLoc).map(function (k) { return esc(locName(k) + ' ' + byLoc[k]); }).join('・') + '</p>' +
+      // 店舗ごとに、どの期間の空き枠かを添えて出す（2の仮シフトと同じ期間。1店舗に1期間）
+      html += '<ul class="list second-list">' + g.second.map(function (x) {
+        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span>' + allName(x) +
+          '<span class="all-side"><span class="tag tag-ng">' + esc(t('gmGapsN', x.gaps)) + '</span></span></li>';
+      }).join('') + '</ul>' +
         '<button type="button" class="btn btn-primary btn-block" data-act="second">' + esc(t('gmSecondBtn', gaps)) + '</button>';
     }
     if (pend) html += '<button type="button" class="btn btn-block" data-act="acceptvol">' + esc(t('acceptVolBtn', pend)) + '</button>';
@@ -2399,10 +2454,15 @@
 
     switch (act) {
       case 'login':
-        ui.userId = document.getElementById('acct').value;
+      case 'trial': {
+        var who = act === 'trial' ? trialUser(v) : null;
+        ui.userId = act === 'trial' ? (who && who.id) : document.getElementById('acct').value;
+        if (!ui.userId) { ui.toast = t('noAccounts'); break; }
         resetEmp(); resetAdm();
         prefSet({ userId: ui.userId, lang: I.lang });
+        window.scrollTo(0, 0);
         break;
+      }
       case 'logout': ui.userId = null; prefSet({ lang: I.lang }); break;
       case 'resetask': ui.resetAsk = !!v; break;
       case 'resetall': {
@@ -2417,7 +2477,10 @@
       }
 
       // ---- 従業員 ----
-      case 'etab': M.tab = v; break;
+      case 'etab': M.tab = v; M.noticeBoxOpen = null; window.scrollTo(0, 0); break;
+      // お知らせの1行を開く・閉じる（描き直しても開いたままにする）
+      case 'noticeopen': ev.preventDefault(); M.noticeOpen = M.noticeOpen === v ? null : v; break;
+      case 'noticebox': ev.preventDefault(); M.noticeBoxOpen = !(M.noticeBoxOpen != null ? M.noticeBoxOpen : M.tab !== 'wish'); break;
       case 'stamp': M.stamp = v; break;
       case 'wishreset': {
         var rp = empPeriod(me);

@@ -3,7 +3,7 @@
 \set ON_ERROR_STOP on
 set client_min_messages = warning;
 
-insert into locations (id, name) values ('s11', 'すき家 鵜の木駅前店'), ('s12', 'すき家 大田久が原店');
+insert into locations (id, name) values ('s11', 'デモ食堂 北口店'), ('s12', 'デモ食堂 南口店');
 insert into members (id, name, role, home_location_id, location_ids) values
   ('00000000-0000-0000-0000-0000000000a1', 'GM', 'gm', null, '{}'),
   ('00000000-0000-0000-0000-0000000000a2', 'AM', 'am', null, '{s11}'),

@@ -56,7 +56,7 @@ test('3. 提出期限を過ぎると通常の提出はできず、管理者が�
   assert.equal(Store.submissionStatus(s, u, p), 'late');
   const r = Store.commit(s, (x) => { x.lateAllow[u.homeLocationId + '|' + p.id] = { all: false, uids: [u.id] }; });
   assert.equal(Store.canSubmit(r.state, u, p), true);
-  // 「京急蒲田駅前店」は締切後〜開始前の期間があり、期限超過の人がいる
+  // 「中央店」は締切後〜開始前の期間があり、期限超過の人がいる
   Store.setNow(NOW);
   const s3crews = crews.filter((x) => x.homeLocationId === 's3');
   const open = Store.openPeriod(s, 's3');
@@ -276,7 +276,7 @@ test('自動応答: 催促を送ると、自動のテスターはすぐに提出
 
 test('自動応答: 期限後の催促は、許可が無ければ既読だけ。許可すると提出する', () => {
   const { Store, E, s: s0, crews } = setup();
-  // 京急蒲田駅前店（週ごと・締切7日前）の、締切後・開始前の期間に未提出の自動テスターを作る
+  // 中央店（週ごと・締切7日前）の、締切後・開始前の期間に未提出の自動テスターを作る
   const u = crews.find((x) => Store.isBot(x) && x.homeLocationId === 's3');
   const p = E.shiftPeriod(Store.openPeriod(s0, 's3'), -1);
   assert.ok(p.start > s0.today && Store.isClosed(s0, 's3', p));
@@ -457,8 +457,8 @@ test('GM の1ボタン: 未提出は全店舗まとめて片づく（締切前�
 
 test('GM の1ボタン: 仮シフトを組んだあと、埋まらない枠の二次募集で応募者がそのまま入り、ほぼ100%になる', () => {
   const { Store, E, s } = setup();
-  // 仮シフトを組む前の期間（受付中の期間）は二次募集しない
-  assert.equal(Store.secondTargets(s).filter((x) => x.period.id === Store.openPeriod(s, x.loc).id).length, 0);
+  // 仮シフトを組む前は二次募集しない（公開済みの今月の欠員は数えない）
+  assert.equal(Store.secondTargets(s).length, 0);
   const plan = Store.planAll(s, { scope: 'open', clear: true, help: true });
   let st = Store.commit(s, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'gm'); }).state;
   const before = Store.secondTargets(st);
@@ -471,4 +471,58 @@ test('GM の1ボタン: 仮シフトを組んだあと、埋まらない枠の�
     assert.ok(rate >= 0.97, x.loc + ' ' + (rate * 100).toFixed(1));
   });
   st.assignments.forEach((a) => assert.equal(E.conflictsFor(st.assignments, a).length, 0));
+});
+
+test('二次募集の空き枠は、仮シフトの充足率と同じ期間（店舗ごとの次に組む期間1つ）で数える', () => {
+  const { Store, E, s } = setup();
+  const plan = Store.planAll(s, { scope: 'open', clear: true, help: true });
+  let st = Store.commit(s, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'gm'); }).state;
+  const check = (state) => {
+    const targets = Store.secondTargets(state);
+    // 1店舗に1期間だけ。期間は仮シフトと同じ
+    assert.equal(new Set(targets.map((x) => x.loc)).size, targets.length);
+    targets.forEach((x) => assert.equal(x.period.id, Store.planPeriod(state, x.loc).id, x.loc));
+    plan.stores.forEach((x) => {
+      assert.equal(x.period.id, Store.planPeriod(state, x.loc).id);
+      const dates = E.periodDates(x.period).filter((d) => d >= state.today);
+      const rate = Store.rateOf(state, x.loc, dates, state.assignments);
+      const t = targets.find((y) => y.loc === x.loc);
+      // 同じ店で充足率100%なら空き枠は0、空き枠0なら充足率100%
+      if (rate >= 1) assert.ok(!t, x.loc + ' は100%なのに空き枠 ' + (t && t.gaps));
+      else assert.ok(t && t.gaps > 0, x.loc + ' は ' + (rate * 100).toFixed(1) + '% なのに空き枠が0');
+    });
+  };
+  check(st);
+  // 100% の店がある状態でも確かめる（二次募集で埋めたあと）
+  st = Store.secondRecruit(st, 'GM').state;
+  check(st);
+  // 空き枠を1つ作ると、その店だけが対象になる
+  const x0 = plan.stores[0];
+  const victim = st.assignments.find((a) => a.locationId === x0.loc && a.date >= x0.period.start && a.date <= x0.period.end && a.date >= st.today);
+  st = Store.commit(st, (x) => { x.assignments = x.assignments.filter((a) => a.id !== victim.id); }).state;
+  check(st);
+  assert.ok(Store.secondTargets(st).some((y) => y.loc === x0.loc));
+});
+
+test('ヘルプ募集の状態: 人数がそろった募集と、期限が過ぎた募集を分ける（お知らせの文言を分けるため）', () => {
+  const { Store } = setup();
+  const now = NOW; // 2026-12-08 10:00
+  const base = { status: 'open', date: '2026-12-20', from: 1080, to: 1320, count: 1, deadlineAt: '2026-12-18T00:00:00+09:00', helpers: [], volunteers: [] };
+  assert.equal(Store.helpPhase(base, now), 'recruiting');
+  // 期限の前でも、人数がそろえば「埋まった」（期限切れではない）
+  assert.equal(Store.helpPhase(Object.assign({}, base, { helpers: [{ uid: 'c001' }] }), now), 'filled');
+  // 期限を過ぎた
+  assert.equal(Store.helpPhase(base, Date.parse('2026-12-18T00:00:00+09:00')), 'expired');
+  // その日を過ぎた
+  assert.equal(Store.helpPhase(Object.assign({}, base, { date: '2026-12-07', deadlineAt: null }), now), 'expired');
+  // 取り下げ
+  assert.equal(Store.helpPhase(Object.assign({}, base, { status: 'closed' }), now), 'withdrawn');
+  // 二次募集で埋まった要請は「埋まった」になる
+  const plan = Store.planAll(Store.load(), { scope: 'open', clear: true, help: true });
+  let st = Store.load();
+  st = Store.commit(st, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'GM'); }).state;
+  st = Store.secondRecruit(st, 'GM').state;
+  const filled = st.helpRequests.filter((r) => (r.helpers || []).length >= r.count);
+  assert.ok(filled.length > 0);
+  filled.forEach((r) => assert.equal(Store.helpPhase(r), r.status === 'open' ? 'filled' : 'withdrawn'));
 });
