@@ -502,3 +502,14 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .gm-task:first-of-type { border-top: 0; }
 .gm-task-head { display: flex; align-items: center; gap: 8px; margin: 0; flex-wrap: wrap; }
 .gm-task.done .gm-task-head strong { color: var(--muted); }
+
+/* 体験の入口（ログイン画面の一番上） */
+.trial-btns { display: grid; gap: 10px; margin: 12px 0 4px; }
+.trial-btn { min-height: 64px; width: 100%; gap: 10px; font-size: 17px; border-radius: var(--radius-ctl); }
+.trial-btn .ico { width: 24px; height: 24px; flex: none; }
+.trial-notes { list-style: none; margin: 12px 0 0; padding: 12px 14px; display: grid; gap: 6px; background: var(--subtle); border-radius: var(--radius-ctl); font-size: 14px; }
+.trial-notes li { padding-left: 14px; position: relative; }
+.trial-notes li::before { content: ""; position: absolute; left: 0; top: .65em; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); }
+.narrow.trial { margin-bottom: 0; }
+.narrow.trial-more { margin-top: 0; padding-top: 8px; padding-bottom: 8px; }
+.second-list { margin-top: 6px; }

@@ -169,7 +169,7 @@
       '<div class="btn-row tight"><button type="button" class="btn btn-sm" data-act="clock" data-v="1">' + esc(t('clockPlusH')) + '</button><button type="button" class="btn btn-sm" data-act="clock" data-v="24">' + esc(t('clockPlusD')) + '</button>' +
       (nx ? '<button type="button" class="btn btn-sm" data-act="clock" data-v="next">' + esc(t('clockNext', fmtDT(new Date(nx).toISOString()))) + '</button>' : '') +
       (off ? '<button type="button" class="btn btn-sm btn-ghost" data-act="clock" data-v="reset">' + esc(t('clockReset')) + '</button>' : '') + '</div></div>';
-    return '<footer class="foot test-foot"><p class="test-foot-title">🧪 ' + esc(t('testCommands')) + '</p>' + clock +
+    return '<footer class="foot test-foot"><p class="test-foot-title">' + esc(t('testCommands')) + '</p>' + clock +
       (ask ? '<p class="small"><strong>' + esc(t('resetAllConfirm')) + '</strong></p><div class="btn-row">' +
         '<button type="button" class="btn btn-danger" data-act="resetall">' + esc(t('resetAllDo')) + '</button>' +
         '<button type="button" class="btn btn-ghost" data-act="resetask" data-v="">' + esc(t('cancel')) + '</button></div>' :
@@ -181,7 +181,7 @@
       return '<option value="' + l.code + '"' + (l.code === I.lang ? ' selected' : '') + '>' + esc(l.label) + '</option>';
     }).join('');
     return '<header class="top"><div class="top-in">' +
-      '<p class="brand">SONARIA <span>Scheduler</span></p>' +
+      '<p class="brand">STRAURA <span>' + esc(t('brandSub')) + '</span></p>' +
       '<span class="badge-demo">' + esc(t('demoBadge')) + '</span>' +
       '<div class="top-right">' +
       '<label class="sr-only" for="lang">' + esc(t('language')) + '</label>' +
@@ -246,10 +246,19 @@
     var byStore = {};
     testers.filter(function (u) { return !u.isTester || (!u.manualNo && !St.isBot(u)); }).forEach(function (u) { (byStore[u.homeLocationId] = byStore[u.homeLocationId] || []).push(u); });
     var bots = testers.filter(function (u) { return St.isBot(u); }).length;
-    return '<section class="card narrow">' +
-      '<h1 class="h1">' + esc(t('loginTitle')) + '</h1>' +
-      '<p class="muted">' + esc(t('loginHelp')) + '</p>' +
-      (St.isTestEnv() ? '<p class="tag tag-draft">' + esc(t('testEnvBadge')) + '</p>' : '') +
+    // 体験の入口: 店長（GM のテスター）とスタッフ（テスター1）に1タップで入る。ほかの人の選択は畳んでおく
+    var gm = trialUser('gm');
+    var staff = trialUser('staff');
+    return '<section class="card narrow trial">' +
+      '<h1 class="h1">' + esc(t('trialTitle')) + '</h1>' +
+      '<div class="trial-btns">' +
+      (gm ? '<button type="button" class="btn btn-primary trial-btn" data-act="trial" data-v="gm">' + icon('tasks') + '<span>' + esc(t('trialGM')) + '</span></button>' : '') +
+      (staff ? '<button type="button" class="btn btn-primary trial-btn" data-act="trial" data-v="staff">' + icon('wish') + '<span>' + esc(t('trialStaff')) + '</span></button>' : '') +
+      '</div>' +
+      '<ul class="trial-notes"><li>' + esc(t('trialNoteGM')) + '</li><li>' + esc(t('trialNoteStaff')) + '</li><li>' + esc(t('trialNoteData')) + '</li></ul>' +
+      '</section>' +
+      '<section class="card narrow trial-more"><details><summary>' + esc(t('trialOther')) + '</summary>' +
+      '<p class="muted small">' + esc(t('loginHelp')) + '</p>' +
       '<label class="lbl" for="acct">' + esc(t('account')) + '</label>' +
       '<select id="acct" class="sel">' +
       '<optgroup label="' + esc(t('groupAdmins')) + '">' + admins.map(opt).join('') + '</optgroup>' +
@@ -257,8 +266,12 @@
       Object.keys(byStore).map(function (lid) { return '<optgroup label="' + esc(t('crew') + '・' + locName(lid)) + '">' + byStore[lid].map(opt).join('') + '</optgroup>'; }).join('') +
       '</select>' +
       '<button type="button" class="btn btn-primary btn-block" data-act="login">' + esc(t('enter')) + '</button>' +
-      (bots ? '<p class="muted small">🤖 ' + esc(t('botNote', bots)) + '</p>' : '') +
-      '</section>';
+      (bots ? '<p class="muted small">' + esc(t('botNote', bots)) + '</p>' : '') +
+      '</details></section>';
+  }
+  // 体験の入口のアカウント: 店長 = GM のテスター、スタッフ = 手で操作するテスター1
+  function trialUser(kind) {
+    return S.users.filter(function (u) { return kind === 'gm' ? u.role === 'corp' && u.isTester : u.role === 'employee' && u.manualNo === 1; })[0] || null;
   }
 
   // =====================================================================
@@ -2412,10 +2425,15 @@
 
     switch (act) {
       case 'login':
-        ui.userId = document.getElementById('acct').value;
+      case 'trial': {
+        var who = act === 'trial' ? trialUser(v) : null;
+        ui.userId = act === 'trial' ? (who && who.id) : document.getElementById('acct').value;
+        if (!ui.userId) { ui.toast = t('noAccounts'); break; }
         resetEmp(); resetAdm();
         prefSet({ userId: ui.userId, lang: I.lang });
+        window.scrollTo(0, 0);
         break;
+      }
       case 'logout': ui.userId = null; prefSet({ lang: I.lang }); break;
       case 'resetask': ui.resetAsk = !!v; break;
       case 'resetall': {
