@@ -288,7 +288,7 @@
   // 期間を「1月1日〜1月31日」の形で出す（どの期間の数字かを示すため。週・2週・月のどれでも同じ形）
   function periodRange(p) {
     var f = function (d) { return new Intl.DateTimeFormat(I.locale(), { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(new Date(d + 'T00:00:00Z')); };
-    return f(p.start) + '〜' + f(p.end);
+    return f(p.start) + t('rangeSep') + f(p.end);
   }
   // 充足率の表示（小数1桁）。切り捨てにして、空き枠が残っているのに「100%」と出ないようにする
   function pctDown(rate) { return Math.floor(rate * 1000 + 1e-9) / 10; }
@@ -2046,6 +2046,10 @@
     }
     return gmCache;
   }
+  // GM の一括タスクの店舗の行: 1行目に店名、2行目に期間（どの店も同じ形。右の札・ボタンは all-side にまとめる）
+  function allName(x) {
+    return '<span class="li-name"><span class="all-store">' + esc(locName(x.loc)) + '</span><span class="all-period muted small">' + esc(periodRange(x.period)) + '</span></span>';
+  }
   function allStoresCard(me) {
     if (me.role !== 'corp') return '';
     var o = ui.adm.allOpts = ui.adm.allOpts || { clear: true };
@@ -2079,9 +2083,9 @@
       html += '<p class="lbl">' + esc(t('allDone', r.total, fmtDT(r.at))) + '</p><ul class="list">' + r.stores.map(function (x) {
         var cur = pctDown(St.rateOf(S, x.loc, E.periodDates(x.period), S.assignments));
         var own = pctDown(x.ownRate == null ? x.rate : x.ownRate);
-        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodRange(x.period)) + '</span></span>' +
-          '<span class="tag ' + (cur >= 100 ? 'tag-fixed' : cur >= 90 ? '' : 'tag-ng') + '">' + esc(t('allRowRate', own, cur)) + '</span>' +
-          '<button type="button" class="btn btn-sm" data-act="allopen" data-v="' + x.loc + '">' + esc(t('taskOpen')) + '</button></li>';
+        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span>' + allName(x) +
+          '<span class="all-side"><span class="tag ' + (cur >= 100 ? 'tag-fixed' : cur >= 90 ? '' : 'tag-ng') + '">' + esc(t('allRowRate', own, cur)) + '</span>' +
+          '<button type="button" class="btn btn-sm" data-act="allopen" data-v="' + x.loc + '">' + esc(t('taskOpen')) + '</button></span></li>';
       }).join('') + '</ul>';
     }
     html += '</div>';
@@ -2096,8 +2100,8 @@
     if (gaps) {
       // 店舗ごとに、どの期間の空き枠かを添えて出す（2の仮シフトと同じ期間。1店舗に1期間）
       html += '<ul class="list second-list">' + g.second.map(function (x) {
-        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span><span class="li-name">' + esc(locName(x.loc)) + '<span class="muted small"> ' + esc(periodRange(x.period)) + '</span></span>' +
-          '<span class="tag tag-ng">' + esc(t('gmGapsN', x.gaps)) + '</span></li>';
+        return '<li class="all-row"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span>' + allName(x) +
+          '<span class="all-side"><span class="tag tag-ng">' + esc(t('gmGapsN', x.gaps)) + '</span></span></li>';
       }).join('') + '</ul>' +
         '<button type="button" class="btn btn-primary btn-block" data-act="second">' + esc(t('gmSecondBtn', gaps)) + '</button>';
     }

@@ -46,3 +46,9 @@ test('お知らせの文言: 埋まった募集と期限切れを別の言葉で
   assert.ok(!/期限/.test(I.dict.ja.helpEndFilled), '人数がそろったときに「期限」と言わない');
   assert.equal(I.dict.ja.helpDeadlinePassed, undefined);
 });
+
+test('期間の区切りは言語ごと（日本語「〜」・英語「–」）', () => {
+  const I = loadI18n();
+  assert.equal(I.dict.ja.rangeSep, '〜');
+  assert.equal(I.dict.en.rangeSep, '–');
+});

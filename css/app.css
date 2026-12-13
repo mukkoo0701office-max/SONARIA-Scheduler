@@ -486,8 +486,17 @@ details summary { cursor: pointer; font-weight: 700; color: var(--navy); min-hei
 .store-card .store-dot { margin-right: 2px; }
 .cmd-card { border: 2px solid var(--navy); }
 .cmd-link { justify-self: start; display: inline-flex; gap: 6px; }
-.all-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.all-row .li-name { flex: 1; min-width: 160px; }
+/* 店舗の行: 1行目に 点・店名・札とボタンの塊、2行目に期間（店名の下から右端まで）
+   どの店も札とボタンが同じ位置（右端）にそろい、期間が長くても1行目の並びが崩れない */
+.list li.all-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "dot name side" ". period period"; align-items: center; gap: 2px 8px; }
+.all-row .store-dot { grid-area: dot; }
+.all-row .li-name { display: contents; }
+.all-store { grid-area: name; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.all-period { grid-area: period; font-variant-numeric: tabular-nums; }
+.all-row .all-side { grid-area: side; }
+.all-side .tag { min-width: 11.5em; text-align: center; font-variant-numeric: tabular-nums; } /* 札の幅をそろえ、どの店も札の左端も同じ位置に */
+.second-list .all-side .tag { min-width: 6.5em; }
+.all-side { display: flex; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; }
 .rate-pair { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .rate-pair > span:not(.rate-arrow) { display: grid; }
 .rate-arrow { font-size: 22px; color: var(--muted); }

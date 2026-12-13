@@ -712,6 +712,7 @@
       gmSecondHelp: '2で組んだ期間のうち、仮シフトでも埋まらない枠（希望のない枠）を、ほかの店舗のクルーに知らせ、届いた応募でそのまま埋めます。2の充足率が100%の店舗は空き枠0件です。',
       gmGaps: function (n, h) { return n + '件・' + h + '時間'; },
       gmGapsN: function (n) { return '空き ' + n + '件'; },
+      rangeSep: '〜', // 期間の区切り（1月1日〜1月31日）
       allPeriodNote: '店舗ごとの「次に組む期間」（希望を受付中の期間）を組みます。3の二次募集も同じ期間の空き枠です。',
       gmSecondBtn: function (n) { return '空き枠 ' + n + '件を二次募集する'; },
       gmSecondDone: function (q, n, v, p) { return '二次募集 ' + q + '件 → ' + n + '名に知らせ、応募 ' + v + '件、' + p + '名を仮配置しました（未公開）。'; },
@@ -1512,6 +1513,7 @@
       gmSecondHelp: 'For the period drafted in step 2, announces slots nobody asked for to crew at other stores and fills them with the applications received. A store at 100% in step 2 has 0 open slots.',
       gmGaps: function (n, h) { return n + ' slots, ' + h + 'h'; },
       gmGapsN: function (n) { return n + ' open'; },
+      rangeSep: '–', // range separator (Jan 1–Jan 31)
       allPeriodNote: 'Drafts each store\'s next period (the one still taking requests). The second call in step 3 covers open slots in the same period.',
       gmSecondBtn: function (n) { return 'Second call for ' + n + ' open slots'; },
       gmSecondDone: function (q, n, v, p) { return q + ' slots announced to ' + n + ' people, ' + v + ' applications, ' + p + ' drafted (not published).'; },
