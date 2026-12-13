@@ -124,7 +124,7 @@ Users, Organizations, Locations, Memberships, Availability, Requirements, Assign
 - シフト作成だけでなく、欠員の発見と配置候補の提示を製品の中心価値とする
 
 
-## 14. すき家型シフト希望スタンプ・店舗別編成UI（追加仕様 2026-12-06）
+## 14. 24時間営業の飲食チェーン型シフト希望スタンプ・店舗別編成UI（追加仕様 2026-12-06）
 
 詳細仕様: [SHIFT_STAMP_AND_VIEWS_SPEC.md](./SHIFT_STAMP_AND_VIEWS_SPEC.md)
 

@@ -1,6 +1,6 @@
-# SONARIA Scheduler（試作版）
+# STRAURA シフト管理（体験版）
 
-多言語対応の汎用スケジューラ（すき家向けの試作）。AI での開発ルールは [CLAUDE.md](CLAUDE.md)。構想は [docs/PRODUCT_CONCEPT_v1.md](docs/PRODUCT_CONCEPT_v1.md)、すき家型の画面仕様は [docs/SHIFT_STAMP_AND_VIEWS_SPEC.md](docs/SHIFT_STAMP_AND_VIEWS_SPEC.md)、日時・通知・テスターは [docs/KAMATA_DATETIME_NOTIFY_SPEC.md](docs/KAMATA_DATETIME_NOTIFY_SPEC.md)、実装状況は [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)。
+多言語対応の汎用スケジューラ（24時間営業の飲食チェーン向けの試作。体験版は架空の会社「デモ食堂」）。AI での開発ルールは [CLAUDE.md](CLAUDE.md)。構想は [docs/PRODUCT_CONCEPT_v1.md](docs/PRODUCT_CONCEPT_v1.md)、24時間営業の飲食チェーン型の画面仕様は [docs/SHIFT_STAMP_AND_VIEWS_SPEC.md](docs/SHIFT_STAMP_AND_VIEWS_SPEC.md)、日時・通知・テスターは [docs/DATETIME_NOTIFY_SPEC.md](docs/DATETIME_NOTIFY_SPEC.md)、実装状況は [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)。
 
 公開版: https://mukkoo0701office-max.github.io/SONARIA-Scheduler/
 
@@ -16,11 +16,11 @@
 | アカウント | 役職 | できること |
 |---|---|---|
 | 高橋 誠（T-GM） | GM（ゼネラルマネージャー） | 全店舗。タスク・ヘルプ要請への対応・提出期限・通知の設定・店舗マスター・役職と AM の権限・スタンプ設定・テストデータ |
-| 渡辺 彩花（T-AM） | AM（エリアマネージャー） | 担当の5店舗（鵜の木駅前店〜環八蒲田四丁目店） |
-| テスター1〜5 | クルー（手で操作） | 希望の提出・確定シフト・店舗のシフト・個人設定。1：鵜の木駅前店・未提出／2：大田久が原店・全時間帯／3：京急蒲田駅前店・期限超過／4：サンライズ蒲田店・例外日あり／5：環八蒲田四丁目店・提出済み |
+| 渡辺 彩花（T-AM） | AM（エリアマネージャー） | 担当の5店舗（北口店〜駅前通り店） |
+| テスター1〜5 | クルー（手で操作） | 希望の提出・確定シフト・店舗のシフト・個人設定。1：北口店・未提出／2：南口店・全時間帯／3：中央店・期限超過／4：本町店・例外日あり／5：駅前通り店・提出済み |
 | ほかのクルー 195名 | クルー（自動で応答） | ログイン画面には出さない。催促を受けたらすぐ提出（期限後は許可があるときだけ）、ヘルプ募集にはおよそ6割が応募、確定・お知らせは既読にする |
 
-店舗: 蒲田ブロックの候補10店（すき家 鵜の木駅前店・大田久が原店・京急蒲田駅前店・サンライズ蒲田店・環八蒲田四丁目店・環八穴守稲荷店・糀谷店・池上通り中央店・大田南六郷店・大鳥居店）。正式な所属は未確認。
+店舗: エリアAの候補10店（デモ食堂 北口店・南口店・中央店・本町店・駅前通り店・川沿い店・港町店・緑町店・桜通り店・東町店）。正式な所属は未確認。
 
 テストデータの中身:
 - クルーは各店舗20名ずつ・どの店舗も同じパターン構成（深夜帯の人を厚く）。必要人数の雛形は深夜・早朝2人体制。自店のクルーだけの仮配置案で 90〜95%、残りはヘルプで埋める（2027年1月で測定）

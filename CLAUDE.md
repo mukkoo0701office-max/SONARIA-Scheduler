@@ -1,4 +1,4 @@
-# SONARIA Scheduler — AI コーディングガイド
+# STRAURA シフト管理（体験版） — AI コーディングガイド
 
 Claude Code などの AI ツールが、このリポジトリのコードを作る・直すときに読む文書です。
 **仕様の正本は `docs/` の各文書**です。このファイルと食い違うときは `docs/` を優先し、食い違いを PR で報告してください。
@@ -8,9 +8,9 @@ Claude Code などの AI ツールが、このリポジトリのコードを作�
 | 文書 | 内容 |
 |---|---|
 | `docs/PRODUCT_CONCEPT_v1.md` | 製品の構想・段階的な開発計画 |
-| `docs/SHIFT_STAMP_AND_VIEWS_SPEC.md` | スタンプ式の希望入力・スタッフ／管理者の画面（すき家型） |
+| `docs/SHIFT_STAMP_AND_VIEWS_SPEC.md` | スタンプ式の希望入力・スタッフ／管理者の画面（24時間営業の飲食チェーン型） |
 | `docs/MASTER_AND_PERSONAL_SETTINGS_SPEC.md` | 勤務時間帯・店舗・役職のマスター、個人設定（スタンプの表示、勤務不可曜日） |
-| `docs/KAMATA_DATETIME_NOTIFY_SPEC.md` | 蒲田ブロック10店・提出期限の日時・通知のクールタイム・テスター・テストデータ（テスターの人数は 2026-12-08 の追加指示で、各店舗が 90〜95% 埋まる人数に変更） |
+| `docs/DATETIME_NOTIFY_SPEC.md` | エリアAの10店・提出期限の日時・通知のクールタイム・テスター・テストデータ（テスターの人数は 2026-12-08 の追加指示で、各店舗が 90〜95% 埋まる人数に変更） |
 | `docs/TEST_SIMULATION_RESULTS.md` | テストシミュレーション13項目の結果（シミュレーションを変えたら更新する） |
 | `docs/BACKEND_PLAN.md` | 本番のデータベース（Supabase）への移し方・サーバー側で守るルール |
 | `docs/IMPLEMENTATION_STATUS.md` | 実装済／部分実装／未実装の一覧（変更したら必ず更新する） |

@@ -506,7 +506,7 @@
       blockCandidate: '候補',
       blockConfirmed: '確定',
       blockName: 'ブロック',
-      blockPh: '例: 蒲田',
+      blockPh: '例: エリアA',
       noBlock: 'ブロック未設定',
       confirmNgAssign: function (n, d, why) { return '⚠ ' + n + 'さんは ' + d + ' が「' + why + '」です。それでも配置しますか？'; },
       crew: 'クルー',
@@ -521,7 +521,7 @@
       rolesHelp: '管理職は GM（ゼネラルマネージャー）と AM（エリアマネージャー）の2種類です。AM は担当店舗だけを見られます。',
       tabRoles: '役職',
       tabStores: '店舗マスター',
-      storesHelp: '店舗の追加・名称変更・無効化と、ブロックの所属（候補／確定）を管理します。蒲田ブロックの店舗は候補として登録しています（正式な所属は未確認）。',
+      storesHelp: '店舗の追加・名称変更・無効化と、ブロックの所属（候補／確定）を管理します。体験版の店舗は、すべて候補として登録しています。',
       storeName: '店舗名',
       storeActive: '有効',
       storeAdd: '店舗を追加',
@@ -558,7 +558,7 @@
       stampSettingsHelp: '使うスタンプだけを ON にすると、シフト希望の画面に出ます。OFF にしても登録内容は消えません。',
       stampSettingsLink: 'スタンプ設定',
       stampSettingsNote: 'この設定はあなただけに効きます（お店のスタンプやほかのクルーには影響しません）。',
-      // ---- 蒲田ブロック改訂・日時・通知・テストデータ ----
+      // ---- 店舗の改訂・日時・通知・テストデータ ----
       noAccounts: 'アカウントがありません。',
       tdRegen: 'テストデータを再生成',
       tdDelete: 'テストデータを一括削除',
@@ -1294,7 +1294,7 @@
       blockCandidate: 'Candidate',
       blockConfirmed: 'Confirmed',
       blockName: 'Block',
-      blockPh: 'e.g. Kamata',
+      blockPh: 'e.g. Area A',
       noBlock: 'No block',
       confirmNgAssign: function (n, d, why) { return '⚠ ' + n + ' is "' + why + '" on ' + d + '. Assign anyway?'; },
       crew: 'Crew',
@@ -1309,7 +1309,7 @@
       rolesHelp: 'There are two manager roles: GM (General Manager) and AM (Area Manager). AMs see only their stores.',
       tabRoles: 'Roles',
       tabStores: 'Stores',
-      storesHelp: 'Add, rename and deactivate stores, and manage block membership (candidate / confirmed). Kamata-area stores are registered as candidates (not yet confirmed).',
+      storesHelp: 'Add, rename and deactivate stores, and manage block membership (candidate / confirmed). All demo stores are registered as candidates.',
       storeName: 'Store name',
       storeActive: 'Active',
       storeAdd: 'Add store',
@@ -1346,7 +1346,7 @@
       stampSettingsHelp: 'Only stamps turned on appear on the availability screen. Turning one off keeps its contents.',
       stampSettingsLink: 'Stamp settings',
       stampSettingsNote: 'These settings affect only you (not store stamps or other crew).',
-      // ---- Kamata block / datetime / notifications / test data ----
+      // ---- Stores / datetime / notifications / test data ----
       noAccounts: 'No accounts.',
       tdRegen: 'Regenerate test data',
       tdDelete: 'Delete all test data',

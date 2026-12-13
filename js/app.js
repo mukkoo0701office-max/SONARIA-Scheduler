@@ -1,5 +1,5 @@
 /*
- * SONARIA Scheduler — 画面
+ * STRAURA シフト管理（体験版）— 画面
  * 状態を持つのは S（保存されるデータ）と ui（画面の状態）だけ。操作のたびに全体を描き直す
  * 操作は data-act 属性で受け取る（イベントの委譲）
  * 仕様: docs/SHIFT_STAMP_AND_VIEWS_SPEC.md
@@ -60,13 +60,17 @@
     return new Intl.DateTimeFormat(I.locale(), { timeZone: 'UTC', year: 'numeric', month: 'long' }).format(new Date(ym + '-01T00:00:00Z'));
   }
   function wdName(w) { return t('weekdaysShort')[(w + 6) % 7]; }
-  // 店舗名: 画面では「すき家 」を省いた短い名前、店舗マスターでは正式名称（locFull）
+  // 店舗名: 画面では会社名（デモ食堂 / Demo Diner）を省いた短い名前、店舗マスターでは正式名称（locFull）
   function locFull(id) {
     if (id === 'hq') return S.templates.hq.name[I.lang] || S.templates.hq.name.ja;
     var l = St.locationById(S, id);
     return l ? (l.name[I.lang] || l.name.ja) : id;
   }
-  function locName(id) { return locFull(id).replace(/^すき家\s*/, ''); }
+  function locName(id) {
+    var n = locFull(id);
+    [St.COMPANY.ja, St.COMPANY.en].forEach(function (c) { if (n.indexOf(c + ' ') === 0) n = n.slice(c.length + 1); });
+    return n;
+  }
   /*
    * 日時の表示（日本時間）。期限・予定・通知・履歴はすべて時刻まで出す
    *   fmtDT: 2026年12月10日(木) 12:45 / fmtDL: 期限用。0:00 ちょうどは前日の「24:00」で出す

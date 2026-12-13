@@ -7,15 +7,15 @@
  *   - 通知のクールタイムは、保存済みの送信履歴（notifyLog）で判定する → 画面を開き直しても、別の画面からでも有効
  *   TODO: 本番は Edge Function で同じ検証を行い、(種類・店舗・案件・対象者・時間枠) の一意制約で二重送信を防ぐ
  *
- * テストデータ: 蒲田ブロック10店舗のクルー（架空。各店舗21名・同じパターン構成、計210名。手で操作するのは5名で、ほかは自動で応答）＋ GM テスター1名 ＋ AM テスター1名
+ * テストデータ: 架空の会社「デモ食堂」の10店舗のクルー（架空。各店舗21名・同じパターン構成、計210名。手で操作するのは5名で、ほかは自動で応答）＋ GM テスター1名 ＋ AM テスター1名
  *   すべて isTester: true。本番環境（window.SONARIA_ENV === 'production'）では作らない
  */
 (function () {
   'use strict';
   var E = window.SchedEngine;
-  var KEY = 'sonaria-scheduler:v5';
-  var OLD_KEYS = ['sonaria-scheduler:v4', 'sonaria-scheduler:v3']; // 以前の保存先。見つかれば引き継ぐ（消さない）
-  var VERSION = 5;
+  var KEY = 'sonaria-scheduler:v6';
+  var OLD_KEYS = ['sonaria-scheduler:v5', 'sonaria-scheduler:v4', 'sonaria-scheduler:v3']; // 以前の保存先。見つかれば引き継ぐ（消さない）
+  var VERSION = 6;
   var memory = null; // localStorage が使えないときの退避先
   var nowOverride = null; // テスト用の「現在時刻」（保存しない）
   var CLOCK_KEY = 'sonaria.testClock'; // テスト環境だけ: 時刻を進めるためのずれ（ミリ秒）
@@ -68,7 +68,7 @@
   };
 
   /*
-   * 勤務時間帯マスター（全店共通）。すき家の標準テンプレート
+   * 勤務時間帯マスター（全店共通）。24時間営業の飲食店の標準テンプレート
    *   朝帯 5:00〜9:00／昼帯 9:00〜14:00／午後帯 14:00〜18:00／夜帯 18:00〜22:00／深夜帯（朝帯）22:00〜翌9:00
    * 深夜帯（朝帯）は1つのスタンプで、開始日を基準に 1320〜1980 分で持つ（日付跨ぎ）
    * 「全時間帯」0:00〜翌0:00 は「この日はいつでも勤務できる」という希望で、24時間勤務の意味ではない（ALL_RANGE）
@@ -83,39 +83,47 @@
   var ALL_RANGE = { from: 0, to: h(24) };
 
   /*
-   * 店舗マスター: 蒲田ブロックの初期店舗候補（2026-12 改訂版）
-   * 正式な社内所属は未確認 → blockStatus: 'candidate'。GM が後から確定・修正する
-   * ID は以前のデータと揃えている（同じ店舗は同じ ID）。新しい店舗は s11〜
+   * 店舗マスター: 体験版の架空の会社「デモ食堂」の10店舗（実在の会社・店舗とは関係ない）
+   * ブロックの所属は blockStatus: 'candidate'（候補）。GM が後から確定・修正する
+   * ID は以前のデータと揃えている（同じ店舗は同じ ID）
    */
+  var COMPANY = { ja: 'デモ食堂', en: 'Demo Diner' };
+  var BLOCK = 'エリアA';
+  function storeName(ja, en) { return { ja: COMPANY.ja + ' ' + ja, en: COMPANY.en + ' ' + en }; }
   var STORE_DEFS = [
-    { id: 's11', name: 'すき家 鵜の木駅前店' },
-    { id: 's12', name: 'すき家 大田久が原店' },
-    { id: 's3', name: 'すき家 京急蒲田駅前店' },
-    { id: 's1', name: 'すき家 サンライズ蒲田店' },
-    { id: 's2', name: 'すき家 環八蒲田四丁目店' },
-    { id: 's9', name: 'すき家 環八穴守稲荷店' },
-    { id: 's5', name: 'すき家 糀谷店' },
-    { id: 's13', name: 'すき家 池上通り中央店' },
-    { id: 's6', name: 'すき家 大田南六郷店' },
-    { id: 's14', name: 'すき家 大鳥居店' }
+    { id: 's11', name: storeName('北口店', 'North Exit') },
+    { id: 's12', name: storeName('南口店', 'South Exit') },
+    { id: 's3', name: storeName('中央店', 'Central') },
+    { id: 's1', name: storeName('本町店', 'Honmachi') },
+    { id: 's2', name: storeName('駅前通り店', 'Station Street') },
+    { id: 's9', name: storeName('川沿い店', 'Riverside') },
+    { id: 's5', name: storeName('港町店', 'Harbor Town') },
+    { id: 's13', name: storeName('緑町店', 'Midori-cho') },
+    { id: 's6', name: storeName('桜通り店', 'Sakura Street') },
+    { id: 's14', name: storeName('東町店', 'Higashi-machi') }
   ];
+  // 画面・お知らせで使う短い店名（会社名を省く）
+  function shortName(l) {
+    var n = (l.name && (l.name.ja || l.name)) || '';
+    return n.indexOf(COMPANY.ja + ' ') === 0 ? n.slice(COMPANY.ja.length + 1) : n;
+  }
   // 改訂前（v4）の候補で、改訂版に無い店舗。データとの関連があるため削除せず「無効（候補から外した）」にする
   var REMOVED_V4 = ['s4', 's7', 's8', 's10'];
-  // v3 → v4 の引き継ぎで使った店舗名（改訂前）
-  var V4_STORE_NAMES = ['サンライズ蒲田店', '環八蒲田四丁目店', '京急蒲田駅前店', '梅屋敷駅東店', '糀谷店', '大田南六郷店', '大森町駅前店', '大田東邦医大通店', '環八穴守稲荷店', '環七平和島店'];
+  // v3 → v4 の引き継ぎで付ける仮の店舗名（s1〜s10。v4 → v5 で有効な店舗は STORE_DEFS の名前になる）
+  function oldStoreName(id) { return { ja: COMPANY.ja + ' 旧店舗' + id.slice(1) + '号', en: COMPANY.en + ' Former store No.' + id.slice(1) }; }
 
   /*
    * 店舗の設定
    *   wishUnit: 希望を集める単位（week / 2week / month）
    *   leadDays・deadlineMin: 締切 = 期間の開始の leadDays 日前の deadlineMin 分（1440 = 24:00）
    *   publishLead・publishMin: シフト確定予定 = 期間の開始の publishLead 日前の publishMin 分
-   * 初期値: 3店目（京急蒲田駅前店）は週ごと・締切7日前（締切後〜開始前の期間ができ「期限超過」を試せる）、
-   *         4店目（サンライズ蒲田店）は2週ごと・締切18:00、ほかは月ごと・10日前の24:00
+   * 初期値: 3店目（中央店）は週ごと・締切7日前（締切後〜開始前の期間ができ「期限超過」を試せる）、
+   *         4店目（本町店）は2週ごと・締切18:00、ほかは月ごと・10日前の24:00
    */
   function makeLocation(def, i) {
     return {
-      id: def.id, name: { ja: def.name, en: def.name }, tz: 'Asia/Tokyo', window: clone(ALL_RANGE),
-      block: '蒲田', blockStatus: 'candidate', active: true,
+      id: def.id, name: clone(def.name), tz: 'Asia/Tokyo', window: clone(ALL_RANGE),
+      block: BLOCK, blockStatus: 'candidate', active: true,
       wishUnit: i === 2 ? 'week' : i === 3 ? '2week' : 'month',
       leadDays: i === 2 ? 7 : i === 3 ? 5 : 10,
       deadlineMin: i === 3 ? h(18) : h(24),
@@ -153,7 +161,7 @@
     return days;
   }
   var HQ_TEMPLATE = {
-    name: { ja: '本部の雛形（すき家型）', en: 'Company template' },
+    name: { ja: '本部の雛形（24時間営業）', en: 'Company template' },
     days: makeDays(
       { bands: { early: 1, morning: 2, daytime: 2, evening: 3, overnight: 2 }, extra: [{ from: h(11), to: h(14), count: 1 }] },
       { bands: { early: 1, morning: 2, daytime: 3, evening: 3, overnight: 2 }, extra: [{ from: h(11), to: h(14), count: 1 }, { from: h(18), to: h(21), count: 1 }] }
@@ -161,7 +169,7 @@
   };
   /*
    * テスト用の店舗の雛形（ピークの上乗せなし）
-   * 深夜・早朝は2人体制（すき家の運用。深夜帯 22:00〜翌9:00 を2名、早朝 5:00〜9:00 は深夜の2名に朝帯1名を足して3名）
+   * 深夜・早朝は2人体制（24時間営業の店の運用。深夜帯 22:00〜翌9:00 を2名、早朝 5:00〜9:00 は深夜の2名に朝帯1名を足して3名）
    * クルーの人数は、この雛形を自店のクルーだけで 90〜95% 埋められるように決めている（CREW_COUNTS）
    */
   var TEST_STORE_DAYS = makeDays(
@@ -201,8 +209,8 @@
   /*
    * 手で操作するテスター（ログイン画面に出すのはこの5名だけ）。ほかのクルーは自動で応答するテスター
    * [店舗の並び順, 店舗の中の番号] → 番号ごとのパターン（PATTERNS[k % 13]）
-   *   テスター1: 鵜の木駅前店・希望未提出 / 2: 大田久が原店・全時間帯 / 3: 京急蒲田駅前店・期限超過
-   *   4: サンライズ蒲田店・例外日あり（応援登録あり） / 5: 環八蒲田四丁目店・提出済み
+   *   テスター1: 北口店・希望未提出 / 2: 南口店・全時間帯 / 3: 中央店・期限超過
+   *   4: 本町店・例外日あり（応援登録あり） / 5: 駅前通り店・提出済み
    */
   var MANUAL = [[0, 10], [1, 5], [2, 12], [3, 9], [4, 11]];
   function manualNo(li, k) {
@@ -745,7 +753,7 @@
     state.fixedPatterns.push({ id: 'fx2', userId: byLoc(1)[3].id, locationId: locs[1].id, days: [2, 4], from: h(18), to: h(22) });
     var req0 = byLoc(2)[0];
     state.profiles[req0.id].fixedRequest = { days: [6, 0], from: h(9), to: h(14), note: '土日は固定で入りたいです', status: 'pending', at: nowIso() };
-    // ヘルプ要請の例: 京急蒲田駅前店が、受付中の期間の最初の土曜 18:00〜22:00 に1名（募集期限は2日前の15:30）
+    // ヘルプ要請の例: 中央店が、受付中の期間の最初の土曜 18:00〜22:00 に1名（募集期限は2日前の15:30）
     var hp = openPeriod(state, 's3');
     var sat = hp.start;
     while (E.weekday(sat) !== 6) sat = E.addDays(sat, 1);
@@ -828,8 +836,34 @@
   /*
    * 以前の保存データを引き継ぐ（希望・確定シフト・提出・履歴などはそのまま）
    * v3 → v4: 時間帯マスター・店舗10店（改訂前）・役職 GM/AM・個人設定
-   * v4 → v5: 蒲田ブロックの店舗候補を改訂（改訂版に無い4店は削除せず無効に）、期限の時刻・通知の送信履歴・テスター印
+   * v4 → v5: 店舗候補を改訂（改訂版に無い4店は削除せず無効に）、期限の時刻・通知の送信履歴・テスター印
+   * v5 → v6: 体験版の架空の会社「デモ食堂」の店名・ブロック名に改める（希望・シフト・提出・履歴はそのまま）
    */
+  /*
+   * 店舗の名前を変え、画面に出る文（AM の名前・お知らせ・履歴・ヘルプのひとこと）に残る古い店名も新しい店名に置き換える
+   * list: [[店舗, 新しい名前 { ja, en }]]。古い名前はコードに持たず、保存データの中から読む
+   */
+  function renameStores(s, list) {
+    var pairs = [];
+    list.forEach(function (x) {
+      var l = x[0];
+      var oldFull = (l.name && l.name.ja) || '';
+      var oldShort = oldFull.replace(/^\S+\s+/, '');
+      l.name = x[1];
+      if (oldFull && oldFull !== x[1].ja) pairs.push([oldFull, x[1].ja], [oldShort, shortName(l)]);
+    });
+    pairs = pairs.filter(function (p) { return p[0].length >= 2 && p[0] !== p[1]; });
+    if (!pairs.length) return;
+    var fix = function (txt) {
+      if (typeof txt !== 'string') return txt;
+      pairs.forEach(function (p) { txt = txt.split(p[0]).join(p[1]); });
+      return txt;
+    };
+    (s.users || []).forEach(function (u) { u.name = fix(u.name); });
+    (s.messages || []).forEach(function (m) { m.text = fix(m.text); m.fromName = fix(m.fromName); });
+    (s.audit || []).forEach(function (a) { a.detail = fix(a.detail); });
+    (s.helpRequests || []).forEach(function (r) { r.note = fix(r.note); });
+  }
   function migrate(s) {
     if (s.version === 3) {
       var names = { morning: ['昼帯', 'Midday', '昼'], daytime: ['午後帯', 'Afternoon', '午'], evening: ['夜帯', 'Evening', '夜'], overnight: ['深夜帯（朝帯）', 'Overnight', '深'] };
@@ -843,12 +877,12 @@
       s.settings.allColor = 'lime';
       s.settings.roles = clone(ROLES);
       s.settings.amPerms = clone(AM_PERMS);
-      V4_STORE_NAMES.forEach(function (name, i) {
-        var id = 's' + (i + 1);
+      for (var vi = 1; vi <= 10; vi++) {
+        var id = 's' + vi;
         var cur = s.locations.filter(function (l) { return l.id === id; })[0];
-        if (cur) { cur.name = { ja: name, en: name }; cur.block = '蒲田'; cur.blockStatus = 'candidate'; cur.active = true; cur.window = clone(ALL_RANGE); }
-        else { s.locations.push({ id: id, name: { ja: name, en: name }, tz: 'Asia/Tokyo', window: clone(ALL_RANGE), block: '蒲田', blockStatus: 'candidate', active: true, wishUnit: 'month', leadDays: 10 }); s.templates[id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
-      });
+        if (cur) { cur.name = oldStoreName(id); cur.block = BLOCK; cur.blockStatus = 'candidate'; cur.active = true; cur.window = clone(ALL_RANGE); }
+        else { s.locations.push({ id: id, name: oldStoreName(id), tz: 'Asia/Tokyo', window: clone(ALL_RANGE), block: BLOCK, blockStatus: 'candidate', active: true, wishUnit: 'month', leadDays: 10 }); s.templates[id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
+      }
       s.users.forEach(function (u) {
         if (u.id === 'a_corp') { u.title = 'GM'; u.name = 'GM'; u.locationIds = s.locations.map(function (l) { return l.id; }); }
         else if (u.role === 'store') { u.title = 'AM'; u.name = u.name.replace(/^\d号店 店長$/, function (m) { return 'AM（' + locationById(s, 's' + m.charAt(0)).name.ja + '）'; }); }
@@ -861,12 +895,14 @@
     if (s.version === 4) {
       // 店舗: 改訂版の名前・並びに。改訂版に無い店舗は削除せず無効にする（勤務・履歴との関連を残す）
       var order = {};
+      var renames = [];
       STORE_DEFS.forEach(function (def, i) {
         order[def.id] = i;
         var cur = locationById(s, def.id);
-        if (cur) { cur.name = { ja: def.name, en: def.name }; cur.active = true; cur.block = cur.block || '蒲田'; }
+        if (cur) { renames.push([cur, clone(def.name)]); cur.active = true; cur.block = cur.block || BLOCK; }
         else { s.locations.push(makeLocation(def, i)); s.templates[def.id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
       });
+      renameStores(s, renames);
       s.locations.forEach(function (l) {
         if (l.deadlineMin == null) l.deadlineMin = h(24);
         if (l.publishLead == null) { l.publishLead = 3; l.publishMin = h(18); }
@@ -882,6 +918,20 @@
       s.publishPlans = s.publishPlans || {};
       s.lateAllow = s.lateAllow || {};
       s.version = 5;
+    }
+    if (s.version === 5) {
+      // 店名・ブロック名を体験版の架空の名前にする（無効にした店舗も、古い名前を残さない）
+      var list = [];
+      STORE_DEFS.forEach(function (def, i) {
+        var cur = locationById(s, def.id);
+        if (cur) list.push([cur, clone(def.name)]);
+        else { s.locations.push(makeLocation(def, i)); s.templates[def.id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
+      });
+      s.locations.forEach(function (l) { if (REMOVED_V4.indexOf(l.id) >= 0) list.push([l, oldStoreName(l.id)]); });
+      renameStores(s, list);
+      s.locations.forEach(function (l) { if (STORE_DEFS.some(function (d) { return d.id === l.id; }) || REMOVED_V4.indexOf(l.id) >= 0) l.block = BLOCK; });
+      if (s.templates.hq) s.templates.hq.name = clone(HQ_TEMPLATE.name);
+      s.version = 6;
     }
     return s;
   }
@@ -1049,7 +1099,7 @@
         }).map(function (u) {
           return { id: u.id, sup: u.supportLocationIds.indexOf(l.id) >= 0 ? 0 : 1, wk: E.minutesFor(byUser[u.id] || [], u.id, wk) };
         }).sort(function (a, b) { return a.sup - b.sup || a.wk - b.wk || (a.id < b.id ? -1 : 1); }).slice(0, REINFO_MAX).map(function (x) { return x.id; });
-        if (to.length) reqs.push({ type: 'help', loc: l.id, caseKey: r.id, to: to, fromName: fromName, meta: { helpId: r.id, reinfo: true }, text: '【ヘルプ募集】' + (l.name.ja || l.name).replace('すき家 ', '') + ' ' + Number(g.date.slice(5, 7)) + '/' + Number(g.date.slice(8)) + ' ' + pad2(Math.floor(g.from / 60) % 24) + ':' + pad2(g.from % 60) + '〜' + pad2(Math.floor(g.to / 60) % 24) + ':' + pad2(g.to % 60) + '（' + g.count + '名）。入れる方は応募してください。' });
+        if (to.length) reqs.push({ type: 'help', loc: l.id, caseKey: r.id, to: to, fromName: fromName, meta: { helpId: r.id, reinfo: true }, text: '【ヘルプ募集】' + shortName(l) + ' ' + Number(g.date.slice(5, 7)) + '/' + Number(g.date.slice(8)) + ' ' + pad2(Math.floor(g.from / 60) % 24) + ':' + pad2(g.from % 60) + '〜' + pad2(Math.floor(g.to / 60) % 24) + ':' + pad2(g.to % 60) + '（' + g.count + '名）。入れる方は応募してください。' });
       });
     });
     var n = 0;
@@ -1203,6 +1253,8 @@
     CREW_COUNTS: CREW_COUNTS,
     planAll: planAll,
     planPeriod: planPeriod,
+    COMPANY: COMPANY,
+    shortName: shortName,
     nightOneop: nightOneop,
     metrics: metrics,
     isBot: isBot,

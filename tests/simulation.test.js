@@ -56,7 +56,7 @@ test('3. 提出期限を過ぎると通常の提出はできず、管理者が�
   assert.equal(Store.submissionStatus(s, u, p), 'late');
   const r = Store.commit(s, (x) => { x.lateAllow[u.homeLocationId + '|' + p.id] = { all: false, uids: [u.id] }; });
   assert.equal(Store.canSubmit(r.state, u, p), true);
-  // 「京急蒲田駅前店」は締切後〜開始前の期間があり、期限超過の人がいる
+  // 「中央店」は締切後〜開始前の期間があり、期限超過の人がいる
   Store.setNow(NOW);
   const s3crews = crews.filter((x) => x.homeLocationId === 's3');
   const open = Store.openPeriod(s, 's3');
@@ -276,7 +276,7 @@ test('自動応答: 催促を送ると、自動のテスターはすぐに提出
 
 test('自動応答: 期限後の催促は、許可が無ければ既読だけ。許可すると提出する', () => {
   const { Store, E, s: s0, crews } = setup();
-  // 京急蒲田駅前店（週ごと・締切7日前）の、締切後・開始前の期間に未提出の自動テスターを作る
+  // 中央店（週ごと・締切7日前）の、締切後・開始前の期間に未提出の自動テスターを作る
   const u = crews.find((x) => Store.isBot(x) && x.homeLocationId === 's3');
   const p = E.shiftPeriod(Store.openPeriod(s0, 's3'), -1);
   assert.ok(p.start > s0.today && Store.isClosed(s0, 's3', p));

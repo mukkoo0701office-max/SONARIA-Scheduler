@@ -1,4 +1,4 @@
--- SONARIA Scheduler — 本番のデータベース（Supabase / PostgreSQL）の初版
+-- STRAURA シフト管理 — 本番のデータベース（Supabase / PostgreSQL）の初版
 -- 試作版（js/store.js の localStorage）と同じ形・同じ業務ルールを、サーバー側で守るための土台
 --
 -- 方針
@@ -14,8 +14,8 @@ create extension if not exists pgcrypto;
 -- ---------- マスター ----------
 create table if not exists locations (
   id text primary key,                      -- 's11' など（試作版と同じ ID）
-  name text not null,                       -- 正式名称（すき家 ◯◯店）
-  block text not null default '蒲田',
+  name text not null,                       -- 正式名称（デモ食堂 ◯◯店）
+  block text not null default 'エリアA',
   block_status text not null default 'candidate' check (block_status in ('candidate', 'confirmed')),
   wish_unit text not null default 'month' check (wish_unit in ('week', '2week', 'month')),
   lead_days int not null default 10,
