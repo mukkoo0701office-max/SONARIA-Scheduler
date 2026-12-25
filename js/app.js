@@ -1125,7 +1125,7 @@
   }
   // 1マス: 上に何%、下に何時間ぶん。色が濃いほど空いている（型の名前: ヒートマップ）
   function nearCell(x, n) {
-    var pct0 = x.need ? x.short / x.need * 100 : 0;
+    var pct0 = Number(pctNum(x)) || 0; // 出ている数字と同じ丸め方で色を決める（同じ「5%」なら同じ濃さ）
     var small = x.short && pctNum(x) === '<1'; // 「1%未満」は幅320でマスからはみ出すので小さくする
     var lv = x.unmade ? 'lv3' : !x.short ? 'lv0' : pct0 < 5 ? 'lv1' : pct0 < 12 ? 'lv2' : 'lv3';
     var body = x.unmade ? '<b>' + esc(t('nearUnmade')) + '</b><small>' + esc(t('nearDays', x.unmade)) + '</small>' :
