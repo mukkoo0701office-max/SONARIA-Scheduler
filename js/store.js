@@ -1132,12 +1132,13 @@
     });
     var n = 0;
     var vol = 0;
-    reqs.forEach(function (q) { var r = sendInto(latest, q, null); n += r.sent.length; if (r.bot) vol += r.bot.volunteered; });
+    var asked = {}; // 1人に何件も届くので、画面に出す人数は重ねて数えない
+    reqs.forEach(function (q) { var r = sendInto(latest, q, null); n += r.sent.length; r.sent.forEach(function (id) { asked[id] = 1; }); if (r.bot) vol += r.bot.volunteered; });
     if (!created && !n) return { ok: false, requests: 0, sent: 0, state: latest };
     addAudit(latest, { type: 'hHelp', loc: '*', actor: fromName, detail: 'ヘルプの再募集（全店舗）要請 ' + reqs.length + '件 → ' + n + '名' });
     latest.rev += 1;
     write(latest);
-    return { ok: true, requests: reqs.length, created: created, sent: n, volunteered: vol, state: latest };
+    return { ok: true, requests: reqs.length, created: created, sent: n, people: Object.keys(asked).length, volunteered: vol, state: latest };
   }
 
   /*
@@ -1263,7 +1264,7 @@
     if (r.stale) return r;
     var st = r.state;
     var a = acceptVolunteers(st, fromName);
-    return { ok: r.ok || a.ok, requests: r.requests || 0, sent: r.sent || 0, volunteered: r.volunteered || 0, placed: a.placed || 0, state: a.state || st };
+    return { ok: r.ok || a.ok, requests: r.requests || 0, sent: r.sent || 0, people: r.people || 0, volunteered: r.volunteered || 0, placed: a.placed || 0, state: a.state || st };
   }
 
   /*

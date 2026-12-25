@@ -8,9 +8,9 @@
  * 文字に使う色は、白地・生成りの地のどちらでも 4.5:1 以上
  */
 :root {
-  --brand: #AF4D2C;
+  --brand: #B94F2E;
   --brand-dark: #933E21;
-  --brand-soft: #FBEEE7;
+  --brand-soft: #FCF3EE;
   --accent: #E0A68C;     /* 細い線・選んだ印。文字には使わない */
   --fill: #5E9C82;       /* 棒の「埋まった」 */
   --bg: #FAF8F3;
@@ -20,8 +20,8 @@
   --line: #E8E1D6;
   --control: #8D8379;    /* 操作部品の枠（3:1 以上） */
   --subtle: #F4F0E8;
-  --short: #AF4D2C;      /* 不足 */
-  --short-bg: #FBEEE7;
+  --short: #B94F2E;      /* 不足 */
+  --short-bg: #FCF3EE;
   --short-line: #EBBBA6;
   --ng: #B3261E;         /* 勤務不可・誤り */
   --ng-bg: #FCEBE9;
@@ -531,6 +531,8 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .notice-more { margin: 2px 0; }
 
 /* ---------- 2026-12-26: まだ埋まっていない時間（ビッグナンバー＋ブレットバー＋店舗の行） ---------- */
+/* 画面を移ったとき、上に固定したメニューに見出しが隠れないようにする */
+.card[id] { scroll-margin-top: 136px; }
 .fill-card .h1, .fill-card > .h2 { margin-bottom: 10px; }
 .fill-none { margin: 4px 0; font-size: 24px; font-weight: 700; }
 .fill-label { margin: 0; font-weight: 700; color: var(--short); }
@@ -542,7 +544,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .fill-full .ico { width: 30px; height: 30px; stroke-width: 2.6; }
 .fbar { display: flex; gap: 2px; height: 12px; min-width: 0; border-radius: 6px; overflow: hidden; }
 .fbar-ok { flex: 1 1 0; min-width: 0; background: var(--fill); }
-.fbar-gap { flex: 0 0 auto; min-width: 5px; background: repeating-linear-gradient(135deg, var(--short) 0 5px, #CF8063 5px 8px); } /* 斜めの縞で、色が見分けにくい人にも「空き」と分かるように */
+.fbar-gap { flex: 0 0 auto; min-width: 5px; background: repeating-linear-gradient(135deg, var(--short) 0 5px, #D58A6D 5px 8px); } /* 斜めの縞で、色が見分けにくい人にも「空き」と分かるように */
 .fbar-none { background: var(--subtle); border: 1px dashed var(--control); }
 .fill-lg > .fbar { height: 22px; border-radius: 8px; }
 .fill-note { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -557,7 +559,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 /* 店舗ごと・日ごとの行。行ぜんぶが1つのボタン。スマホは「名前と数字」の下に棒、広い画面は1行に並べる */
 .frows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .frows li { border-bottom: 1px solid var(--line); }
-.frow { width: 100%; min-height: 60px; padding: 10px 4px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer;
+.frow { width: 100%; min-height: 60px; padding: 10px 0; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer;
   display: grid; grid-template-columns: minmax(0, 1fr) auto 20px; grid-template-areas: "name side go" "bar bar go" "sub sub go"; align-items: center; gap: 6px 10px; touch-action: manipulation; }
 .frow:hover { background: var(--subtle); }
 .frow-name { grid-area: name; display: flex; align-items: center; gap: 10px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
@@ -569,7 +571,8 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .fs-ok { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var(--ok); white-space: nowrap; }
 .fs-ok .ico { width: 18px; height: 18px; }
 @media (min-width: 720px) {
-  .frow { grid-template-columns: 130px minmax(0, 1fr) 130px 20px; grid-template-areas: "name bar side go" ". sub sub go"; gap: 4px 16px; padding: 10px 8px; }
+  .frow { grid-template-columns: 130px minmax(0, 1fr) 130px 20px; grid-template-areas: "name bar side go" ". sub sub go"; gap: 0 16px; padding: 10px 0; }
+  .frow-sub { margin-top: 2px; }
   .frow .fs-gap, .frow .fs-ok, .frow > .muted { justify-self: end; }
   .fill-num b { font-size: 72px; }
   .fill-num small { font-size: 20px; }

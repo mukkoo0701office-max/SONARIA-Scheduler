@@ -14,7 +14,7 @@ function boot(iso, lang, initial) {
   const localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
   const offset = Date.parse(iso);
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(offset); } static now() { return offset; } }
-  const window = { localStorage, addEventListener() {} };
+  const window = { localStorage, addEventListener() {}, scrollTo() {} };
   window.self = window;
   const ctx = vm.createContext({ window, document, localStorage, navigator: { language: 'ja' }, Intl, Date: FakeDate, Math, JSON, Object, Array, String, Number, setInterval() {}, setTimeout: (f) => { f(); }, clearTimeout() {} });
   for (const f of ['engine.js', 'i18n.js', 'store.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8').replace("typeof self !== 'undefined' ? self : this", 'window'), ctx, { filename: f });
@@ -62,6 +62,9 @@ test('GM の画面: 組む前は「まだ組んでいません」とボタン、
   const after = storeRows(v.root.innerHTML).reduce((a, r) => a + r.hours, 0);
   assert.ok(after < short / 4, '募集のあとも減っていない: ' + after);
   if (!after) assert.match(v.text(), /すべて埋まりました/);
+  // 知らせた人数は、重ねて数えない（体験版のスタッフは100人）
+  const asked = Number(v.text().match(/ほかの店の(\d+)名に知らせ/)[1]);
+  assert.ok(asked > 0 && asked <= 100, '知らせた人数がスタッフの数を超えた: ' + asked);
 });
 
 test('店舗の画面: 日ごとの時間を足すと、店舗の大きな数字に合う。全体の画面の行とも同じ', () => {

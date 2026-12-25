@@ -2616,7 +2616,7 @@
       case 'snav': M.storeDate = E.addDays(M.storeDate, Number(v) * (M.storeMode === 'week' ? 7 : 1)); break;
 
       // ---- 管理者 ----
-      case 'tab': A.tab = v; A.gap = null; A.editing = null; A.moreOpen = false; break;
+      case 'tab': A.tab = v; A.gap = null; A.editing = null; A.moreOpen = false; window.scrollTo(0, 0); break;
       case 'more': A.moreOpen = !A.moreOpen; break;
       case 'view': A.view = v; A.gap = null; A.editing = null; break;
       case 'today': A.date = S.today; break;
@@ -2627,7 +2627,7 @@
         A.gap = null; A.editing = null; A.cell = null;
         break;
       }
-      case 'openday': A.date = el.getAttribute('data-d'); A.tab = 'shifts'; A.view = 'day'; A.gap = null; A.cell = null; break;
+      case 'openday': A.date = el.getAttribute('data-d'); A.tab = 'shifts'; A.view = 'day'; A.gap = null; A.cell = null; window.scrollTo(0, 0); break;
       case 'openweek': A.date = el.getAttribute('data-d'); A.tab = 'shifts'; A.view = 'week'; A.gap = null; A.cell = null; break;
 
       // ---- 固定シフト（管理者） ----
@@ -2791,8 +2791,9 @@
       case 'second': {
         var sr = St.secondRecruit(S, me.name);
         S = sr.state;
-        A.secondResult = sr.ok ? t('gmSecondDone', sr.sent, sr.placed) : null;
+        A.secondResult = sr.ok ? t('gmSecondDone', sr.people, sr.placed) : null;
         ui.toast = sr.ok ? t('gmSecondToast') : sr.stale ? t('staleBanner') : t('gmNone');
+        if (sr.ok) scrollTo = 'allstores';
         break;
       }
       case 'recollectall': {
@@ -2806,7 +2807,7 @@
         St.activeLocations(S).forEach(function (l) { periods[l.id] = St.planPeriod(S, l.id); });
         var ri = St.helpReinfo(S, me.name, { periods: periods });
         S = ri.state;
-        ui.toast = ri.ok ? t('reinfoDone', ri.requests, ri.sent, ri.volunteered || 0) : ri.stale ? t('staleBanner') : t('reinfoNone');
+        ui.toast = ri.ok ? t('reinfoDone', ri.requests, ri.people, ri.volunteered || 0) : ri.stale ? t('staleBanner') : t('reinfoNone');
         break;
       }
       case 'acceptvol': {
@@ -2853,7 +2854,7 @@
         ui.toast = t('metricsCsvDone');
         break;
       }
-      case 'allopen': A.loc = v; A.tab = 'make'; A.makePeriod = null; ui.toast = t('storeSwitched', locName(v)); break;
+      case 'allopen': A.loc = v; A.tab = 'make'; A.makePeriod = null; ui.toast = t('storeSwitched', locName(v)); window.scrollTo(0, 0); break;
       case 'allrun': {
         if (me.role !== 'corp') break;
         // 重い処理なので、ボタンに「組んでいます」を出してから実行する
