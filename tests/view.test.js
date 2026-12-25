@@ -267,6 +267,19 @@ test('「提出・連絡」を開いたまま時計を進めても、送る人�
   assert.equal(m.send, m.list);
 });
 
+test('募集で入る人に、その日に「勤務不可」を出した人がいない（送る・応募する・入れる、のどこでも）', () => {
+  const v = boot(NOW);
+  v.press('nearask', { 'data-v': 7 });
+  v.press('allrun');
+  v.press('second');
+  const s = v.Store.load();
+  const cant = (uid, d, f, to) => v.E.availabilityFor(s.availability, uid, d, f, to, (u, x) => v.E.isNgDay(s.profiles[u], x)) === 'unavailable';
+  const helps = s.assignments.filter((x) => x.helpRequestId);
+  assert.ok(helps.length > 0);
+  helps.forEach((x) => assert.ok(!cant(x.userId, x.date, x.from, x.to), x.userId + ' ' + x.date + ' は勤務不可なのに入っている'));
+  s.helpRequests.filter((r) => /募集（GM）/.test(r.note)).forEach((r) => s.messages.filter((m) => m.caseKey === r.id && m.type === 'help').forEach((m) => m.to.forEach((uid) => assert.ok(!cant(uid, r.date, r.from, r.to), uid + ' に ' + r.date + ' の募集を送っている'))));
+});
+
 test('公開する前の勤務は、説明のとおりスタッフの「今月のシフト」に「未確定」と出る', () => {
   const v = boot(NOW);
   assert.match(v.text(), /公開するまで、スタッフの画面には「未確定」と出ます/);

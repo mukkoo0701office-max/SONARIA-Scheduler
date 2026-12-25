@@ -295,6 +295,8 @@
   function allRange(state) { return (state.settings && state.settings.allRange) || ALL_RANGE; }
   // 本人の設定（勤務不可曜日・例外日）で勤務不可か。エンジンの ngFn として渡す
   function ngFnFor(state) { return function (userId, date) { return E.isNgDay(state.profiles[userId], date); }; }
+  // その日時に入れない人か（個人設定の勤務不可の曜日・日と、本人がその日に出した「×」の両方）。募集で送る・応募する・入れる、のどこでもこれを通す
+  function cannotWork(state, userId, date, from, to) { return E.availabilityFor(state.availability, userId, date, from, to, ngFnFor(state)) === 'unavailable'; }
   function roleName(state, code) {
     var r = (state.settings.roles || ROLES).filter(function (x) { return x.code === code; })[0];
     return r ? r.name.ja : code;
@@ -752,7 +754,7 @@
         if (msg.meta && msg.meta.reinfo) {
           var probe = { id: '__v', userId: uid, date: help.date, from: help.from, to: help.to };
           var cap = capFor(state)(u);
-          ok = !E.conflictsFor(state.assignments, probe).length && !E.isNgDay(state.profiles[uid], help.date) &&
+          ok = !E.conflictsFor(state.assignments, probe).length && !cannotWork(state, uid, help.date, help.from, help.to) &&
             (!cap || E.minutesFor(state.assignments, uid, E.weekDates(help.date)) + (help.to - help.from) <= cap * 1.2);
         }
         if (ok && roll < (msg.meta && msg.meta.reinfo ? 0.4 : 0.6)) {
@@ -1189,7 +1191,7 @@
         var to = latest.users.filter(function (u) {
           if (u.role !== 'employee' || u.homeLocationId === l.id) return false;
           if (helpBlocked(latest, u.id, g.date)) return false;
-          if (E.isNgDay(latest.profiles[u.id], g.date)) return false;
+          if (cannotWork(latest, u.id, g.date, g.from, g.to)) return false;
           return !E.conflictsFor(byUser[u.id] || [], { id: '__r', userId: u.id, date: g.date, from: g.from, to: g.to }).length;
         }).map(function (u) {
           return { id: u.id, sup: u.supportLocationIds.indexOf(l.id) >= 0 ? 0 : 1, wk: E.minutesFor(byUser[u.id] || [], u.id, wk) };
@@ -1231,7 +1233,7 @@
       });
       vols.forEach(function (u) {
         if (need <= 0) return;
-        if (helpBlocked(latest, u.id, r.date) || E.isNgDay(latest.profiles[u.id], r.date)) return;
+        if (helpBlocked(latest, u.id, r.date) || cannotWork(latest, u.id, r.date, r.from, r.to)) return;
         var a = { id: 'as' + latest.nextId++, userId: u.id, locationId: r.fromLoc, date: r.date, from: r.from, to: r.to, status: 'draft', help: true, helpFrom: u.homeLocationId, helpRequestId: r.id, breaks: E.defaultBreaks(r.from, r.to) };
         if (E.conflictsFor(latest.assignments, a).length) return;
         latest.assignments.push(a);
