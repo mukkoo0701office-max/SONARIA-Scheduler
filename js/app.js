@@ -900,15 +900,15 @@
       var stamps = St.enabledStamps(S);
       var all = S.assignments.filter(function (a) { return a.locationId === loc; });
       var covs = {};
-      // 上の大きな数字と同じ数え方にする: まだ組んでいない日（週の最後の深夜帯がまたぐ翌日も）と、今日のもう過ぎた時間は入れない
-      var span = dates.concat([E.addDays(dates[6], 1)]);
-      St.shortOf(S, loc, span).days.forEach(function (x) {
+      // 上の大きな数字と同じ数え方にする: どの帯も、その日の 0:00〜24:00 の中だけを見る（深夜帯は、その日の 0:00〜朝と 22:00〜24:00）。
+      // まだ組んでいない日と、今日のもう過ぎた時間は入れない
+      St.shortOf(S, loc, dates).days.forEach(function (x) {
         var cut = St.cutFor(x.date);
         covs[x.date] = x.made ? E.coverage(St.requirementsFor(S, loc, x.date), all, x.date).filter(function (q) { return q.from >= cut; }) : null;
       });
       stamps.forEach(function (s) {
         html += '<tr class="wk-band"><th scope="row" class="wk-name">' + esc(stampName(s)) + '</th>' + dates.map(function (d) {
-          var r = E.bandShortage(covs[d], covs[E.addDays(d, 1)], s);
+          var r = E.bandShortage(covs[d], covs[d], s);
           if (!r.need) return '<td class="b-none">—</td>';
           // 配置／必要（いちばん足りない時間で）。足りなければ赤
           return '<td class="' + (r.short > 0 ? 'b-short' : 'b-ok') + '"><span class="bn">' + (r.need - Math.max(0, r.short)) + '/' + r.need + '</span>' + (r.short > 0 ? '<span class="bs">−' + r.short + '</span>' : '') + '</td>';
@@ -1145,8 +1145,8 @@
   }
   // 店舗に残っている仕事を1行で（最初の画面の店舗の行）
   function todoLine(me, loc, tasks) {
-    var p = St.openPeriod(S, loc);
-    var missing = S.users.filter(function (u) { if (u.role !== 'employee' || u.homeLocationId !== loc) return false; var x = St.submissionFor(S, u.id, p); return !(x && x.submittedAt); }).length;
+    // 下の「希望をまだ出していない人」と同じ人たちを数える（まだ回収を始めていない期間は入れない）
+    var missing = gmTargets().chase.reduce(function (n, x) { return n + (x.loc === loc ? x.uids.length : 0); }, 0);
     var parts = tasks.filter(function (k) { return k.v === loc && k.short; }).map(function (k) { return k.short; });
     if (missing) parts.push(t('kMissing', missing));
     var u = urgency(loc);
@@ -1264,15 +1264,17 @@
         (drafts ? '<span class="m4">' + esc(t('unpublished')) + '</span>' : '') +
         (St.overridesOn(S, loc, d).some(function (o) { return o.count === 1; }) ? '<span class="m5">' + esc(t('oneop')) + '</span>' : '') + '</button>';
     });
-    return '<section class="card">' + fillMade(sum) + grid +
+    return '<section class="card">' + fillMade(sum) + fromNow(E.monthDates(ym)) + grid +
       '<p class="legend small">' + esc(t('monthLegend')) + '</p>' +
       '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="publish" data-v="month"' + permDis('publish') + '>' + esc(t('publishMonth', ymLabel(ym))) + '</button></div></section>';
   }
 
+  // 今日が入っている表では、今日の数え方を一言そえる
+  function fromNow(dates) { return dates.indexOf(S.today) >= 0 ? '<p class="muted small">' + esc(t('todayFromNow')) + '</p>' : ''; }
   function weekView() {
     var loc = ui.adm.loc;
     var dates = E.weekDates(ui.adm.date);
-    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, dates)) + '<div class="row-between"><h2 class="h2">' + esc(t('weekTitle')) + '</h2>' +
+    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, dates)) + fromNow(dates) + '<div class="row-between"><h2 class="h2">' + esc(t('weekTitle')) + '</h2>' +
       '<label class="check"><input type="checkbox" data-act="onlyactive"' + (ui.adm.onlyActive ? ' checked' : '') + '> ' + esc(t('onlyActive')) + '</label></div>' +
       '<p class="small muted">' + esc(t('weekHelp')) + '</p>' +
       weekTable(loc, dates, locAssign(loc), { readOnly: false }) +
@@ -1342,18 +1344,19 @@
     var dayList = all.filter(function (a) { return E.onDayAxis(a, d); })
       .sort(function (a, b) { return (a.date === d ? 1 : 0) - (b.date === d ? 1 : 0) || a.from - b.from; });
 
-    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, [d])) + (d === S.today ? '<p class="muted small">' + esc(t('todayFromNow')) + '</p>' : '') + timeline(slots, dayList, d, loc, day.made ? St.cutFor(d) : DAY) +
+    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, [d])) + fromNow([d]) + timeline(slots, dayList, d, loc, day.made ? St.cutFor(d) : DAY) +
       '<div class="btn-row">' +
       '<button type="button" class="btn" data-act="auto">' + esc(t('autoFill')) + '</button>' +
       '<button type="button" class="btn" data-act="copyweek">' + esc(t('copyLastWeek')) + '</button>' +
       '<button type="button" class="btn btn-primary" data-act="publish" data-v="day"' + permDis('publish') + '>' + esc(t('publishDay')) + '</button></div></section>';
 
-    html += '<section class="card"><h2 class="h2">' + esc(t('shortages')) + '</h2>';
+    html += '<section class="card"><h2 class="h2">' + esc(t(day.made ? 'shortages' : 'needHours')) + '</h2>';
+    if (!day.made) html += '<p class="muted small">' + esc(t('needHoursHelp')) + '</p>';
     if (!gaps.length) html += '<p class="ok-line">' + esc(t('noShortage')) + '</p>';
     else {
       html += '<ul class="list">' + gaps.map(function (g) {
         var on = ui.adm.gap && !ui.adm.replacing && ui.adm.gap.key === g.from + '-' + g.to;
-        return '<li class="gap"><span class="gap-time tnum">' + esc(rangeText(g.from, g.to)) + '</span><span class="gap-n">' + esc(t('shortLabel', g.count)) + '</span>' +
+        return '<li class="gap"><span class="gap-time tnum">' + esc(rangeText(g.from, g.to)) + '</span><span class="' + (day.made ? 'gap-n' : 'muted small') + '">' + esc(t(day.made ? 'shortLabel' : 'needLabel', g.count)) + '</span>' +
           '<button type="button" class="btn btn-sm' + (on ? ' btn-primary' : '') + '" aria-expanded="' + !!on + '" data-act="gap" data-f="' + g.from + '" data-t="' + g.to + '">' + esc(t('showCandidates')) + '</button></li>';
       }).join('') + '</ul>';
     }
@@ -1363,7 +1366,7 @@
       }).join('') + '</ul>';
     }
     // 候補がいなければ、この日の空きをそのままほかの店のスタッフに募集する（GM の判断だけで出せる。もう一度も同じボタン）
-    if (gaps.length && d >= S.today && locAssign(loc).some(function (a) { return a.date === d; }) && currentUser().role === 'corp') {
+    if (gaps.length && d >= S.today && day.made && currentUser().role === 'corp') {
       var again = gaps.every(function (g) { return askedGap(loc, { date: d, from: g.from, to: g.to }); });
       html += (ui.adm.dayResult && ui.adm.dayResult.key === loc + d ? '<p class="result-line">' + esc(ui.adm.dayResult.text) + '</p>' : '') +
         '<button type="button" class="btn btn-block" data-act="dayask" data-d="' + d + '">' + esc(t(again ? 'dayAskAgain' : 'dayAsk')) + '</button>';
@@ -1473,7 +1476,7 @@
     var html = '<section class="card"><div class="row-between"><h1 class="h1">' + esc(t('tabOverview')) + '</h1>' +
       '<label class="check"><input type="checkbox" data-act="onlyshort"' + (ui.adm.onlyShort ? ' checked' : '') + '> ' + esc(t('onlyShort')) + '</label></div>' +
       '<div class="chips">' + chip(bf === 'all', 'blockfilter', 'all', esc(t('allBlocks'))) + blocks.map(function (b) { return chip(bf === b, 'blockfilter', b, esc(b)); }).join('') + '</div>' +
-      navRow('oweek', weekLabel(start)) +
+      navRow('oweek', weekLabel(start)) + fromNow(dates) +
       '<div class="scroll-x"><table class="tbl"><thead><tr><th scope="col">' + esc(t('store')) + '</th>' +
       dates.map(function (d) { return '<th scope="col">' + esc(fmtDate(d)) + '</th>'; }).join('') + '</tr></thead><tbody>';
     var lastBlock = null;
@@ -1681,8 +1684,8 @@
       '<button type="button" class="btn ' + (sum.short ? '' : 'btn-primary ') + 'btn-block" data-act="mkpublish"' + permDis('publish') + '' + (drafts.length ? '' : ' disabled') + '>' + esc(t('mkPublishBtn', locName(loc))) + '</button></section>';
 
     // 3. ふだんは開かなくてよい設定と確認。対応が要るもの（未提出・休憩）は、閉じたままでも札で分かるようにする
-    var missing = staff.length - done.length;
     var ct = St.collectionOf(S, p);
+    var missing = E.isPast(ct.collectAt, St.now()) ? staff.length - done.length : 0; // まだ回収を始めていない期間は「未提出」と言わない
     var pats = (S.fixedPatterns || []).filter(function (fp) { return fp.locationId === loc; });
     var fr = ui.adm.fixedResult && ui.adm.fixedResult.key === loc + p.id ? ui.adm.fixedResult : null;
     html += '<section class="card more-card"><details data-keep="mkmore"' + (keepOpen('mkmore') ? ' open' : '') + '><summary><span>' + esc(t('mkMore')) + '</span>' +
@@ -2203,8 +2206,14 @@
         if (cShort) tasks.push({ level: 'high', text: t('taskShort', locName(loc), periodLabel(closed), cShort) + '・' + t('publishPlanShort', fmtDT(St.publishPlanOf(S, loc, closed))), act: 'gomake', v: loc });
       }
       var inP = all.filter(function (a) { return a.date >= p.start && a.date <= p.end; });
-      var drafts = all.filter(function (a) { return a.status === 'draft' && a.date >= S.today; }).length;
-      if (drafts) tasks.push({ level: 'mid', text: t('taskDrafts', locName(loc), drafts), short: t('kDrafts', drafts), act: 'gomake', v: loc });
+      // 未公開は期間ごとに分ける。「開く」で、その件数の期間がそのまま開くようにする（受付中の期間とは限らない）
+      var unit = St.locationById(S, loc).wishUnit;
+      var draftIn = {};
+      all.forEach(function (a) { if (a.status !== 'draft') return; var q = E.periodOf(unit, a.date); if (q.end < S.today) return; (draftIn[q.start] = draftIn[q.start] || { p: q, n: 0 }).n++; });
+      Object.keys(draftIn).sort().forEach(function (k, i, ks) {
+        var x = draftIn[k];
+        tasks.push({ level: 'mid', text: t('taskDrafts', locName(loc), periodLabel(x.p), x.n), short: i ? null : t('kDrafts', ks.reduce(function (n, y) { return n + draftIn[y].n; }, 0)), act: 'gomake', v: loc, d: x.p.start });
+      });
       var br = inP.filter(function (a) { return !E.breakCheck(a).ok; }).length;
       if (br) tasks.push({ level: 'mid', text: t('taskBreaks', locName(loc), br), short: t('kBreaks', br), act: 'gomake', v: loc });
       var fixedReq = staff.filter(function (u) { var f = (S.profiles[u.id] || {}).fixedRequest; return f && f.status === 'pending'; }).length;
@@ -2288,7 +2297,7 @@
     if (!tasks.length) return html + '<p class="ok-line">' + esc(t('tasksNone')) + '</p></section>';
     html += '<ul class="list tasks">' + tasks.map(function (k) {
       return '<li class="task task-' + k.level + '"><span class="task-dot" aria-hidden="true"></span><span class="task-text">' + esc(k.text) + '</span>' +
-        '<button type="button" class="btn btn-sm" data-act="' + k.act + '" data-v="' + esc(k.v) + '">' + esc(t('taskOpen')) + '</button></li>';
+        '<button type="button" class="btn btn-sm" data-act="' + k.act + '" data-v="' + esc(k.v) + '"' + (k.d ? ' data-d="' + k.d + '"' : '') + '>' + esc(t('taskOpen')) + '</button></li>';
     }).join('') + '</ul>';
     return html + '</section>';
   }
@@ -2370,7 +2379,7 @@
     var lines = [head].concat(metricsRows(locs).map(function (r) {
       var m = r.m;
       var n = function (x, d) { return x == null ? '' : String(Math.round(x * Math.pow(10, d)) / Math.pow(10, d)); };
-      return [locName(r.loc), periodLabel(r.period), m.crew, n(m.submitRate * 100, 1), n(m.ownRate * 100, 1), n(m.rate * 100, 1), n(m.unfilledHours, 1), m.helpN, m.helpFilled, n(m.helpLeadH, 1), n(m.buildH, 1)];
+      return [locName(r.loc), periodLabel(r.period), m.crew, n(m.submitRate * 100, 1), r.x.made ? n(m.ownRate * 100, 1) : '', r.x.made ? n(m.rate * 100, 1) : '', r.x.made ? n(r.x.short / 4, 2) : '', m.helpN, m.helpFilled, n(m.helpLeadH, 1), n(m.buildH, 1)];
     }));
     return '﻿' + lines.map(function (l) { return l.map(function (c) { var v = String(c); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\r\n');
   }
@@ -2966,7 +2975,13 @@
 
       // ---- タスクから各画面へ ----
       case 'gosubs': A.tab = 'subs'; A.subPeriod = null; A.loc = v; break;
-      case 'gomake': A.tab = 'make'; A.loc = v; A.makePeriod = null; break;
+      case 'gomake': {
+        var gd = el.getAttribute('data-d');
+        A.tab = 'make'; A.loc = v; A.makeLoc = v;
+        A.makePeriod = gd ? E.periodOf(St.locationById(S, v).wishUnit, gd) : null;
+        window.scrollTo(0, 0);
+        break;
+      }
       case 'gostaff': A.tab = 'staff'; A.staffLoc = v; A.loc = v; break;
 
       // ---- ヘルプ依頼 ----

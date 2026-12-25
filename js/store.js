@@ -1235,7 +1235,7 @@
         r.helpers = r.helpers || [];
         r.helpers.push({ uid: u.id, viaLoc: u.homeLocationId, assignmentId: a.id, by: 'gm', at: nowIso() });
         r.volunteers.forEach(function (v) { if (v.uid === u.id) v.status = 'accepted'; });
-        notes.push({ type: 'assigned', loc: r.fromLoc, caseKey: r.id + ':' + u.id, to: [u.id], fromName: actor, text: 'ヘルプが決まりました：' + Number(r.date.slice(5, 7)) + '/' + Number(r.date.slice(8)) + ' ' + pad2(Math.floor(r.from / 60) % 24) + ':' + pad2(r.from % 60) + '〜' + pad2(Math.floor(r.to / 60) % 24) + ':' + pad2(r.to % 60) + '（仮配置。公開されたら確定です）' });
+        notes.push({ type: 'assigned', loc: r.fromLoc, caseKey: r.id + ':' + u.id, to: [u.id], fromName: actor, text: 'ヘルプが決まりました：' + Number(r.date.slice(5, 7)) + '/' + Number(r.date.slice(8)) + ' ' + pad2(Math.floor(r.from / 60) % 24) + ':' + pad2(r.from % 60) + '〜' + pad2(Math.floor(r.to / 60) % 24) + ':' + pad2(r.to % 60) + '（まだ未確定です。公開されたら決まりです）' });
         need--;
         placed++;
       });

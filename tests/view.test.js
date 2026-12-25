@@ -131,6 +131,86 @@ test('週の表・日の表: 赤い不足は、上の大きな数字に入って
   });
 });
 
+test('週の表: 前後の週も組んであっても、赤い不足と上の大きな数字が食い違わない', () => {
+  const v = boot(NOW);
+  v.press('allrun');
+  const ids = storeRows(v.root.innerHTML).map((r) => r.id);
+  ids.forEach((id) => {
+    v.press('allopen', { 'data-v': id });
+    v.press('openday', { 'data-d': '2027-01-11' });
+    v.press('view', { 'data-v': 'week' });
+    v.press('autoweek');
+  });
+  const s = v.Store.load();
+  let red = 0;
+  ids.forEach((id) => ['2027-01-04', '2027-01-11'].forEach((d) => {
+    v.press('allopen', { 'data-v': id });
+    v.press('openday', { 'data-d': d });
+    v.press('view', { 'data-v': 'week' });
+    const cols = [0, 0, 0, 0, 0, 0, 0];
+    [...v.root.innerHTML.matchAll(/<tr class="wk-band">([\s\S]*?)<\/tr>/g)].forEach((m) => [...m[1].matchAll(/<td class="b-(\w+)"/g)].forEach((c, i) => { if (c[1] === 'short') cols[i]++; }));
+    const days = v.Store.shortOf(s, id, v.E.weekDates(d)).days;
+    assert.ok(days.every((x) => x.made), id + ' ' + d);
+    days.forEach((x, i) => { assert.equal(cols[i] > 0, x.short > 0, id + ' ' + x.date + ' 赤' + cols[i] + ' 空き' + x.short); red += cols[i]; });
+  }));
+  assert.ok(red > 0, '空きのある例を確かめられていない');
+});
+
+test('日の表: まだ組んでいない日は、赤い「不足」ではなく「必要な人数」として出す', () => {
+  const v = boot(NOW);
+  v.press('allopen', { 'data-v': 's3' });
+  v.press('openday', { 'data-d': '2027-01-20' });
+  assert.match(v.text(), /まだ組んでいません/);
+  assert.match(v.text(), /必要な人数/);
+  assert.match(v.text(), /\d名必要/);
+  assert.ok(!/\d名不足|class="gap-n"/.test(v.root.innerHTML));
+});
+
+test('「未公開◯件」の「開く」を押すと、同じ件数の期間が開く（締切をまたいで受付中の週が変わっても）', () => {
+  const opens = (v) => [...v.root.innerHTML.matchAll(/task-text">([^<]*未公開[^<]*)<\/span><button[^>]*data-act="gomake" data-v="(\w+)" data-d="([\d-]+)"/g)].map((m) => ({ n: Number(m[1].match(/(\d+)件/)[1]), v: m[2], d: m[3] }));
+  const check = (v) => {
+    const list = opens(v);
+    assert.ok(list.length >= 1);
+    list.forEach((x) => {
+      v.press('gomake', { 'data-v': x.v, 'data-d': x.d });
+      assert.ok(v.text().includes('未公開の勤務が ' + x.n + '件あります'), x.v + ' ' + x.d + ' ' + x.n);
+      v.press('tab', { 'data-v': 'tasks' });
+    });
+    return list;
+  };
+  // 今日の空きを募集で埋めただけ（来週はまだ組んでいない）
+  const a = boot(NOW);
+  a.press('nearask', { 'data-v': 7 });
+  check(a);
+  // 組んで公開しないまま、締切を過ぎる
+  const b = boot(NOW);
+  b.press('allrun');
+  const before = check(b);
+  const c = boot('2026-12-27T01:30:00+09:00', 'ja', b.mem);
+  assert.deepEqual(check(c).map((x) => x.d + x.n).sort(), before.map((x) => x.d + x.n).sort());
+});
+
+test('最初の画面の「希望の未提出」は、店舗の行と下のまとめで同じ人数（締切の前も後も）', () => {
+  [NOW, '2026-12-27T01:30:00+09:00', '2026-12-31T10:00:00+09:00'].forEach((iso) => {
+    const v = boot(iso, 'ja', boot(NOW).mem);
+    const rows = nearRows(v.root.innerHTML, 'nearstore').map((r) => Number((r.html.match(/希望の未提出 (\d+)名/) || [0, 0])[1]));
+    const total = v.text().match(/希望をまだ出していない人\n(\d+)名/);
+    assert.equal(rows.reduce((p, q) => p + q, 0), total ? Number(total[1]) : 0, iso);
+  });
+});
+
+test('公開する前の勤務は、説明のとおりスタッフの「今月のシフト」に「未確定」と出る', () => {
+  const v = boot(NOW);
+  assert.match(v.text(), /公開するまで、スタッフの画面には「未確定」と出ます/);
+  v.press('allrun');
+  const s = v.Store.load();
+  const uid = s.assignments.find((x) => x.status === 'draft').userId;
+  const w = boot(NOW, 'ja', Object.assign({}, v.mem, { 'sonaria-scheduler:session': JSON.stringify({ lang: 'ja', userId: uid }) }));
+  w.press('etab', { 'data-v': 'mine' });
+  w.press('minemonth', { 'data-v': 1 });
+  assert.match(w.text(), /未確定/);
+});
+
 test('店舗の画面: 入れられる人がもういないときは、押しても何も起きないボタンを出さず、募集へ進むボタンにする', () => {
   const v = boot(NOW);
   v.press('allrun');
