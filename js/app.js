@@ -141,6 +141,8 @@
       '<div class="toast" role="status" aria-live="polite">' + (ui.toast ? '<span>' + esc(ui.toast) + '</span>' : '') + '</div>' +
       testFooter();
     initWheels();
+    // 描き直しても、キーボードで「シフト」を押した人の選択位置を先頭に戻さない
+    if (ui.focusAct) { var fb = root.querySelector('[data-act="' + ui.focusAct + '"]'); ui.focusAct = null; if (fb) fb.focus({ preventScroll: true }); }
   }
   /*
    * テスト用コマンド: どの画面の一番下にも出す（テスト環境だけ）
@@ -1124,10 +1126,11 @@
   // 1マス: 上に何%、下に何時間ぶん。色が濃いほど空いている（型の名前: ヒートマップ）
   function nearCell(x, n) {
     var pct0 = x.need ? x.short / x.need * 100 : 0;
+    var small = x.short && pctNum(x) === '<1'; // 「1%未満」は幅320でマスからはみ出すので小さくする
     var lv = x.unmade ? 'lv3' : !x.short ? 'lv0' : pct0 < 5 ? 'lv1' : pct0 < 12 ? 'lv2' : 'lv3';
     var body = x.unmade ? '<b>' + esc(t('nearUnmade')) + '</b><small>' + esc(t('nearDays', x.unmade)) + '</small>' :
       !x.short ? '<b>' + icon('check') + '</b><small>' + esc(t('nearFull')) + '</small>' :
-        '<b>' + esc(pctText(x)) + '</b><small' + (fmtQ(x.short).length > 4 ? ' class="is-long"' : '') + '>' + esc(t('nearHours', fmtQ(x.short))) + '</small>';
+        '<b' + (small ? ' class="is-long"' : '') + '>' + esc(pctText(x)) + '</b><small' + (fmtQ(x.short).length > 4 ? ' class="is-long"' : '') + '>' + esc(t('nearHours', fmtQ(x.short))) + '</small>';
     return '<span class="near-cell ' + lv + '"><span class="sr-only">' + esc(t('nearCol', n)) + ' </span>' + body + '</span>';
   }
   function nearCells(loc, name, color, sub) {
@@ -1152,7 +1155,7 @@
   // 見ている期間（今日・3日・7日）。選ぶまでは、空きのあるいちばん近い期間を出す
   function nearN(locs) {
     if (ui.adm.nearDays) return ui.adm.nearDays;
-    return St.NEAR.filter(function (n) { return nearSum(locs, n).short; })[0] || 7;
+    return St.NEAR.filter(function (n) { var x = nearSum(locs, n); return x.short || x.unmade; })[0] || 7;
   }
   function dayWord(d) { return d === S.today ? t('todayWord') : d === E.addDays(S.today, 1) ? t('tomorrowWord') : fmtDate(d); }
   // もう募集を出している空きか（同じ店・同じ日・重なる時間で、募集中の要請がある）
@@ -1170,7 +1173,7 @@
       }).join('') + '</div>' +
       '<div class="near-row near-total"><span class="near-name"><span>' + esc(t('nearAll')) + '</span></span>' + St.NEAR.map(function (k) { return nearCell(nearSum(locs, k), k); }).join('') + '</div>' +
       '<ul class="near-list">' + locs.map(function (l) {
-        return '<li><button type="button" class="near-row" data-act="allopen" data-v="' + l.id + '">' + nearCells(l.id, locName(l.id), storeColor(l.id), todoLine(me, l.id, tasks)) + '</button></li>';
+        return '<li><button type="button" class="near-row" data-act="nearstore" data-v="' + l.id + '">' + nearCells(l.id, locName(l.id), storeColor(l.id), todoLine(me, l.id, tasks)) + '</button></li>';
       }).join('') + '</ul>';
     // 選んだ期間の空き。押すと、その時間に入れる人の一覧へ
     var gaps = [];
@@ -1180,12 +1183,21 @@
       return '<li><button type="button" class="gap-row" data-act="neargap" data-loc="' + x.loc + '" data-d="' + x.g.date + '" data-f="' + x.g.from + '" data-t="' + x.g.to + '"><span class="gap-when tnum"><strong>' + esc(dayWord(x.g.date)) + '</strong> ' + esc(rangeText(x.g.from, x.g.to)) + '</span>' +
         '<span class="gap-store"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span>' + esc(locName(x.loc)) + '</span><span class="gap-n">' + esc(t('gapPeople', x.g.count)) + '</span>' + icon('chevron', 'frow-go') + '</button></li>';
     };
-    html += '<h2 class="h3">' + esc(t('nearGapsTitle', t('nearColLong', n), gaps.length)) + '</h2>';
+    // まだ組んでいない日がある店。押すと、その週の仮シフトを組む画面へ（空きの時間には混ざっていないので、先に別に出す）
+    var blank = locs.filter(function (l) { return nearOf(l.id)[n].unmade; });
+    if (blank.length) {
+      html += '<h2 class="h3">' + esc(t('nearBlankTitle')) + '</h2><ul class="gap-list">' + blank.map(function (l) {
+        var ds = nearOf(l.id)[n].unmadeDates;
+        return '<li><button type="button" class="gap-row" data-act="nearblank" data-v="' + l.id + '" data-d="' + ds[0] + '"><span class="gap-when"><strong>' + esc(t('nearBlankFrom', dayWord(ds[0]))) + '</strong> ' + esc(t('nearDays', ds.length)) + '</span>' +
+          '<span class="gap-store"><span class="store-dot" style="--store:' + storeColor(l.id) + '" aria-hidden="true"></span>' + esc(locName(l.id)) + '</span><span class="gap-n">' + esc(t('nearBlankGo')) + '</span>' + icon('chevron', 'frow-go') + '</button></li>';
+      }).join('') + '</ul>';
+    }
+    if (gaps.length || !blank.length || ui.adm.nearResult) html += '<h2 class="h3">' + esc(t('nearGapsTitle', t('nearColLong', n), gaps.length)) + '</h2>';
     if (ui.adm.nearResult) html += '<p class="result-line">' + esc(ui.adm.nearResult) + '</p>';
     // 埋めたあとの未公開（7日ぶん）。来週分は店舗の画面で公開するので、直近の分はここから公開できるようにする
     var drafts = nearDrafts().length;
     var pub = drafts ? '<button type="button" class="btn btn-block' + (gaps.length ? '' : ' btn-primary') + '" data-act="nearpublish">' + esc(t('nearPublish', drafts)) + '</button>' : '';
-    if (!gaps.length) return html + '<p class="ok-line">' + esc(t('nearNoGaps', t('nearColLong', n))) + '</p>' + pub + '</section>';
+    if (!gaps.length) return html + (blank.length ? '' : '<p class="ok-line">' + esc(t('nearNoGaps', t('nearColLong', n))) + '</p>') + pub + '</section>';
     html += '<ul class="gap-list">' + gaps.slice(0, 4).map(row).join('') + '</ul>' +
       (gaps.length > 4 ? '<details data-keep="neargaps"' + (keepOpen('neargaps') ? ' open' : '') + '><summary>' + esc(t('nearMore', gaps.length - 4)) + '</summary><ul class="gap-list">' + gaps.slice(4).map(row).join('') + '</ul></details>' : '');
     var again = gaps.every(function (x) { return askedGap(x.loc, x.g); });
@@ -2595,6 +2607,7 @@
     var M = ui.emp;
     ui.toast = '';
     ui.banner = '';
+    if (act === 'shiftmenu') ui.focusAct = act;
     if (act !== 'shiftmenu') A.shiftOpen = false; // 店舗の一覧は、ほかのボタンを押したら閉じる
     var scrollTo = null;
     function byId(id) { return S.assignments.filter(function (x) { return x.id === id; })[0]; }
@@ -2812,6 +2825,18 @@
         if (A.view === 'month') { var nm = St.shiftMonth(A.date.slice(0, 7), n) + '-01'; A.date = nm; }
         else A.date = E.addDays(A.date, n * (A.view === 'week' ? 7 : 1));
         A.gap = null; A.editing = null; A.cell = null;
+        break;
+      }
+      // 最初の画面の店舗の行: 表で見ている数字の場所へ進む（いちばん近い、組んでいない週か、空きのある日。どちらも無ければ次に組む期間）
+      case 'nearstore':
+      case 'nearblank': {
+        var nw = nearOf(v)[7];
+        var blankD = el.getAttribute('data-d') || nw.unmadeDates[0];
+        var gapD = nw.gaps.length ? nw.gaps[0].date : null;
+        A.loc = v; A.gap = null; A.cell = null; A.subPeriod = null; A.makePeriod = null;
+        if (act === 'nearstore' && gapD && !(blankD && blankD <= gapD)) { A.tab = 'shifts'; A.view = 'day'; A.date = gapD; }
+        else { A.tab = 'make'; if (blankD) { A.makePeriod = E.periodOf(St.locationById(S, v).wishUnit, blankD); A.makeLoc = v; } }
+        window.scrollTo(0, 0);
         break;
       }
       case 'openday': A.date = el.getAttribute('data-d'); A.tab = 'shifts'; A.view = 'day'; A.gap = null; A.cell = null; window.scrollTo(0, 0); break;

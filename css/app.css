@@ -610,6 +610,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .near-card .h1 small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .near-cell small { font-size: 12px; }
 .near-cell .is-long { font-size: 11px; letter-spacing: -.04em; }
+.near-cell b.is-long { font-size: 12px; line-height: 19px; }
 .near-cell .ico { width: 18px; height: 18px; vertical-align: -3px; }
 .near-cell.lv0 { background: var(--ok-bg); color: var(--ok); }
 .near-cell.lv1 { background: var(--brand-soft); color: var(--brand-dark); }

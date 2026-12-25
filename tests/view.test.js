@@ -24,7 +24,7 @@ function boot(iso, lang, initial) {
     const el = { tagName: 'BUTTON', disabled: false, checked: !!a.checked, getAttribute: (k) => (k in a ? String(a[k]) : null), closest: () => el };
     handlers.click({ target: el });
   };
-  return { root, press, Store: window.SchedStore, E: window.SchedEngine, text: () => root.innerHTML.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '\n').replace(/\n\s*\n+/g, '\n') };
+  return { root, press, mem, Store: window.SchedStore, E: window.SchedEngine, text: () => root.innerHTML.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '\n').replace(/\n\s*\n+/g, '\n') };
 }
 const NOW = '2026-12-26T06:00:00+09:00';
 const num = (x) => Number(x.replace(/,/g, ''));
@@ -126,7 +126,7 @@ function nearRows(html, act) {
 test('GM の最初の画面: 店舗ごとの今日・3日・7日の空きと残りの仕事が、急ぐ順に並ぶ。数は shortOf と同じ', () => {
   const v = boot(NOW);
   const s = v.Store.load();
-  const rows = nearRows(v.root.innerHTML, 'allopen');
+  const rows = nearRows(v.root.innerHTML, 'nearstore');
   assert.equal(rows.length, 5);
   rows.forEach((r) => [1, 3, 7].forEach((n, i) => {
     const dates = Array.from({ length: n }, (_, k) => v.E.addDays('2026-12-26', k));
@@ -148,7 +148,7 @@ test('GM の最初の画面: 店舗ごとの今日・3日・7日の空きと残�
 
 test('ヘルプの募集・再募集は GM が押すだけで進む。空きが減り、すぐもう一度送れる', () => {
   const v = boot(NOW);
-  const total = () => nearRows(v.root.innerHTML, 'allopen').reduce((a, r) => a + r.h[2], 0);
+  const total = () => nearRows(v.root.innerHTML, 'nearstore').reduce((a, r) => a + r.h[2], 0);
   const before = total();
   assert.ok(before > 0);
   v.press('nearask', { 'data-v': 7 });
@@ -167,6 +167,53 @@ test('ヘルプの募集・再募集は GM が押すだけで進む。空きが�
   v.press('nearpublish');
   assert.equal(soon('draft'), 0);
   assert.ok(!v.root.innerHTML.includes('data-act="nearpublish"'));
+});
+
+test('組んだ後の「もう一度募集する」: 続けて押しても、間をあける決まりで人が外れない', () => {
+  const v = boot(NOW);
+  v.press('allrun');
+  const empty = JSON.stringify(v.Store.load()); // 組んだだけの状態。1回目の募集のあと、送った記録だけ残して空きを元に戻す
+  v.press('second');
+  const after = v.Store.load();
+  const helps = after.notifyLog.filter((e) => e.type === 'help').length;
+  assert.ok(helps > 0);
+  after.assignments = JSON.parse(empty).assignments;
+  after.helpRequests.forEach((r) => { r.helpers = []; r.volunteers = []; });
+  const key = Object.keys(v.mem).find((k) => /sonaria-scheduler/.test(k) && /"assignments"/.test(v.mem[k]));
+  const again = (opts) => { v.mem[key] = JSON.stringify(after); return v.Store.secondRecruit(v.Store.load(), '高橋 誠', opts); };
+  const held = again({});
+  const forced = again({ force: true });
+  assert.ok(forced.ok && forced.sent > (held.sent || 0), '間をあける決まりに止められた');
+  assert.equal(forced.sent, helps, '1回目と同じ人数に届いていない');
+});
+
+test('まだ組んでいない週に入ったら、「空きはありません」とは言わず、組む画面へ進める', () => {
+  const v = boot('2027-01-05T09:00:00+09:00', 'ja', (() => { const o = boot(NOW); return o.mem; })());
+  const rows = nearRows(v.root.innerHTML, 'nearstore');
+  assert.equal(rows.length, 5);
+  assert.ok(rows.every((r) => /未作成/.test(r.html)), '見本が組み直されていて、確かめられていない');
+  assert.match(v.text(), /まだ組んでいない日があります/);
+  assert.ok(!/空きはありません/.test(v.text()));
+  const b = v.root.innerHTML.match(/data-act="nearblank" data-v="(\w+)" data-d="([\d-]+)"/);
+  assert.equal(b[2], '2027-01-05');
+  v.press('nearblank', { 'data-v': b[1], 'data-d': b[2] });
+  assert.match(v.root.innerHTML, /data-act="mkauto"/);
+  assert.match(v.text(), /1月4日/);
+  v.press('mkauto');
+  v.press('tab', { 'data-v': 'tasks' });
+  assert.ok(!v.root.innerHTML.includes('data-act="nearblank" data-v="' + b[1] + '" data-d="2027-01-05"'));
+});
+
+test('最初の画面の店舗の行を押すと、いちばん近い空きのある日が開く', () => {
+  const v = boot(NOW);
+  const s = v.Store.load();
+  nearRows(v.root.innerHTML, 'nearstore').forEach((r) => {
+    const g = v.Store.nearTerm(s, r.id)[7].gaps[0];
+    v.press('nearstore', { 'data-v': r.id });
+    assert.match(v.root.innerHTML, /data-act="publish" data-v="day"/);
+    assert.ok(v.text().includes('1' + (g.date.slice(5, 7) === '12' ? '2月' : '月') + Number(g.date.slice(8)) + '日'), r.id);
+    v.press('tab', { 'data-v': 'tasks' });
+  });
 });
 
 test('今日の空きは、いまの時刻から先だけを数える', () => {

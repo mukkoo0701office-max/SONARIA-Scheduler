@@ -535,7 +535,7 @@
   }
   /*
    * 直近の空き（今日・3日・7日。どれも今日から数える）。GM が「どの店を先に埋めるか」を決めるための数
-   * 返り値: { 1: x, 3: x, 7: x }、x = { need, short, unmade: まだ組んでいない日数, gaps: [{ date, from, to, count }] }
+   * 返り値: { 1: x, 3: x, 7: x }、x = { need, short, unmade: まだ組んでいない日数, unmadeDates: その日付, gaps: [{ date, from, to, count }] }
    * まだ組んでいない日は空きの時間に混ぜず、日数だけを返す（混ぜると、埋まっていない時間が読めなくなる）
    */
   var NEAR = [1, 3, 7];
@@ -546,9 +546,9 @@
     var days = shortOf(state, loc, dates).days;
     var out = {};
     NEAR.forEach(function (n) {
-      var x = out[n] = { need: 0, short: 0, unmade: 0, gaps: [] };
+      var x = out[n] = { need: 0, short: 0, unmade: 0, unmadeDates: [], gaps: [] };
       days.slice(0, n).forEach(function (d) {
-        if (!d.made) { x.unmade++; return; }
+        if (!d.made) { x.unmade++; x.unmadeDates.push(d.date); return; }
         x.need += d.need;
         x.short += d.short;
         d.gaps.forEach(function (g) { x.gaps.push({ date: d.date, from: g.from, to: g.to, count: g.count }); });
@@ -1177,7 +1177,7 @@
         if (!r) {
           var dl = E.jstAt(g.date, 0);
           if (E.isPast(dl, now())) dl = E.jstAt(g.date, g.from);
-          r = { id: 'help' + latest.nextId++, fromLoc: l.id, toGM: true, date: g.date, from: g.from, to: g.to, count: g.count, note: 'ヘルプの再募集（GM）', status: 'open', createdBy: fromName, at: nowIso(), deadlineAt: dl, helpers: [], volunteers: [] };
+          r = { id: 'help' + latest.nextId++, fromLoc: l.id, toGM: true, date: g.date, from: g.from, to: g.to, count: g.count, note: 'ヘルプの募集（GM）', status: 'open', createdBy: fromName, at: nowIso(), deadlineAt: dl, helpers: [], volunteers: [] };
           latest.helpRequests.unshift(r);
           created++;
         }
@@ -1436,7 +1436,7 @@
     nearTerm: nearTerm,
     NEAR: NEAR,
     USE_AM: USE_AM,
-    secondRecruit: function (state, fromName) { return secondRecruit(state, fromName); },
+    secondRecruit: function (state, fromName, opts) { return secondRecruit(state, fromName, opts); },
     collectionOf: collectionOf,
     inRecollect: inRecollect,
     COLLECTION: COLLECTION,
