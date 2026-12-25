@@ -900,7 +900,12 @@
       var stamps = St.enabledStamps(S);
       var all = S.assignments.filter(function (a) { return a.locationId === loc; });
       var covs = {};
-      dates.concat([E.addDays(dates[6], 1)]).forEach(function (d) { covs[d] = E.coverage(St.requirementsFor(S, loc, d), all, d); });
+      // 上の大きな数字と同じ数え方にする: まだ組んでいない日（週の最後の深夜帯がまたぐ翌日も）と、今日のもう過ぎた時間は入れない
+      var span = dates.concat([E.addDays(dates[6], 1)]);
+      St.shortOf(S, loc, span).days.forEach(function (x) {
+        var cut = St.cutFor(x.date);
+        covs[x.date] = x.made ? E.coverage(St.requirementsFor(S, loc, x.date), all, x.date).filter(function (q) { return q.from >= cut; }) : null;
+      });
       stamps.forEach(function (s) {
         html += '<tr class="wk-band"><th scope="row" class="wk-name">' + esc(stampName(s)) + '</th>' + dates.map(function (d) {
           var r = E.bandShortage(covs[d], covs[E.addDays(d, 1)], s);
@@ -1331,12 +1336,13 @@
     var req = St.requirementsFor(S, loc, d);
     var all = locAssign(loc);
     var slots = E.coverage(req, all, d);
-    var gaps = St.shortOf(S, loc, [d]).days[0].gaps; // 今日は、もう過ぎた時間を出さない
+    var day = St.shortOf(S, loc, [d]).days[0];
+    var gaps = day.gaps; // 今日は、もう過ぎた時間を出さない
     var overs = E.overages(req, all, d);
     var dayList = all.filter(function (a) { return E.onDayAxis(a, d); })
       .sort(function (a, b) { return (a.date === d ? 1 : 0) - (b.date === d ? 1 : 0) || a.from - b.from; });
 
-    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, [d])) + (d === S.today ? '<p class="muted small">' + esc(t('todayFromNow')) + '</p>' : '') + timeline(slots, dayList, d, loc) +
+    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, [d])) + (d === S.today ? '<p class="muted small">' + esc(t('todayFromNow')) + '</p>' : '') + timeline(slots, dayList, d, loc, day.made ? St.cutFor(d) : DAY) +
       '<div class="btn-row">' +
       '<button type="button" class="btn" data-act="auto">' + esc(t('autoFill')) + '</button>' +
       '<button type="button" class="btn" data-act="copyweek">' + esc(t('copyLastWeek')) + '</button>' +
@@ -1395,16 +1401,18 @@
     return html + '</section>';
   }
 
-  function timeline(slots, list, d, loc) {
+  // openFrom: この時刻より前は「足りない」と出さない（今日のもう過ぎた時間。まだ組んでいない日は1日じゅう）
+  function timeline(slots, list, d, loc, openFrom) {
+    var lack = function (s) { return s.from >= (openFrom || 0) ? Math.max(0, s.need - s.have) : 0; };
     var cells = slots.map(function (s) {
-      var cls = s.need === 0 && s.have === 0 ? 'c-none' : s.have < s.need ? 'c-short' : s.have > s.need ? 'c-over' : 'c-ok';
+      var cls = s.need === 0 && s.have === 0 ? 'c-none' : s.have < s.need ? (lack(s) ? 'c-short' : 'c-none') : s.have > s.need ? 'c-over' : 'c-ok';
       return '<span class="tl-c ' + cls + '" title="' + esc(rangeText(s.from, s.to) + ' ' + t('need') + s.need + ' / ' + t('have') + s.have) + '"></span>';
     }).join('');
     var bars = list.map(function (a) { return tlRow(a, d); }).join('');
     var nums = '';
     for (var h1 = 0; h1 < 24; h1++) {
       var worst = 0;
-      for (var k = h1 * 4; k < h1 * 4 + 4; k++) worst = Math.max(worst, slots[k].need - slots[k].have);
+      for (var k = h1 * 4; k < h1 * 4 + 4; k++) worst = Math.max(worst, lack(slots[k]));
       nums += '<span class="tl-n' + (worst > 0 ? ' short' : '') + '">' + (worst > 0 ? '−' + worst : '') + '</span>';
     }
     // ワンオペ・人数変更の例外がある時間帯
@@ -1416,7 +1424,7 @@
       (ov ? '<div class="tl-ovrow">' + ov + '</div>' : '') +
       '<div class="tl-strip" aria-hidden="true">' + cells + '</div>' +
       '<div class="tl-nums" aria-hidden="true">' + nums + '</div>' + bars + '</div></div>' +
-      '<p class="legend small" aria-hidden="true">' + [['c-short', t('shortages')], ['c-ok', t('ok')], ['c-over', t('overages')], ['lg-break', t('breakPlanned')]].map(function (x) { return '<span class="lg-item"><span class="lg ' + x[0] + '"></span>' + esc(x[1]) + '</span>'; }).join('') + '</p>';
+      '<p class="legend small" aria-hidden="true">' + [['c-short', t('shortages')], ['c-ok', t('ok')], ['c-over', t('overages')], ['lg-draft', t('unpublished')], ['lg-break', t('breakPlanned')]].map(function (x) { return '<span class="lg-item"><span class="lg ' + x[0] + '"></span>' + esc(x[1]) + '</span>'; }).join('') + '</p>';
   }
 
   function candidatePanel(loc, d) {

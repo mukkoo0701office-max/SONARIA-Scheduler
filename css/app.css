@@ -195,6 +195,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; color: var(--muted); }
 .lg { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-left: 8px; }
 .lg:first-child { margin-left: 0; }
+.lg-draft { background: #fff; border: 2px dashed var(--ok); }
 .lg-item { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; } /* 色の見本と言葉を、行の変わり目で離さない */
 .cand { border: 2px solid var(--brand); scroll-margin-top: 120px; }
 .edit-row { gap: 6px !important; }
@@ -620,7 +621,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .near-cell.lv3 { background: var(--brand); color: #fff; }
 .near-id { display: grid; justify-items: start; gap: 2px; min-width: 0; }
 .near-sub { grid-column: 1 / -1; font-size: 13px; line-height: 1.4; color: var(--muted); }
-.urg { flex: none; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 20px; }
+.urg { flex: none; padding: 0 7px; white-space: nowrap; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 20px; }
 .urg-today { background: var(--brand); color: #fff; }
 .urg-soon { background: var(--short-line); color: var(--ink); }
 .urg-week { background: var(--brand-soft); color: var(--brand-dark); }

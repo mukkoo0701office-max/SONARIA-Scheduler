@@ -1480,6 +1480,7 @@
     nearFor: nearFor,
     rateOf: rateOf,
     shortOf: shortOf,
+    cutFor: cutFor,
     gapsOf: gapsOf,
     enabledStamps: enabledStamps,
     stampRanges: stampRanges,

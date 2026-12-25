@@ -104,6 +104,33 @@ test('シフト表: まだ組んでいない日は「空き」に数えない。
   ['day', 'week'].forEach((w) => { v.press('view', { 'data-v': w }); assert.match(v.text(), /まだ組んでいません/, w); assert.ok(!/まだ埋まっていない/.test(v.text()), w); });
 });
 
+test('週の表・日の表: 赤い不足は、上の大きな数字に入っている分だけ。組んでいない翌週・今日の過ぎた時間は赤くしない', () => {
+  const v = boot('2026-12-26T18:05:00+09:00');
+  v.press('allrun');
+  v.press('second');
+  const s = v.Store.load();
+  const week = v.E.weekDates('2027-01-04');
+  storeRows(v.root.innerHTML).forEach((r) => {
+    v.press('allopen', { 'data-v': r.id });
+    v.press('openday', { 'data-d': '2027-01-04' });
+    v.press('view', { 'data-v': 'week' });
+    const red = (v.root.innerHTML.match(/class="b-short"/g) || []).length;
+    const x = v.Store.shortOf(s, r.id, week);
+    assert.equal(red > 0, x.short > 0, r.id + ' 赤' + red + ' 空き' + x.short);
+    // まだ組んでいない次の週は、帯の行に数字を出さない
+    v.press('anav', { 'data-v': 1 });
+    assert.ok(!/class="b-(short|ok)"/.test(v.root.innerHTML), r.id);
+    // 日: 赤いマスの数（15分ごと）は、空きのある時間と同じ
+    ['2026-12-26', '2027-01-09', '2027-01-20'].forEach((d) => {
+      v.press('openday', { 'data-d': d });
+      const day = v.Store.shortOf(s, r.id, [d]).days[0];
+      const slots = day.made ? day.gaps.reduce((a, g) => { for (let q = g.from; q < g.to; q += 15) a.add(q); return a; }, new Set()).size : 0;
+      assert.equal((v.root.innerHTML.match(/class="tl-c c-short"/g) || []).length, slots, r.id + ' ' + d);
+    });
+    v.press('tab', { 'data-v': 'tasks' });
+  });
+});
+
 test('店舗の画面: 入れられる人がもういないときは、押しても何も起きないボタンを出さず、募集へ進むボタンにする', () => {
   const v = boot(NOW);
   v.press('allrun');
