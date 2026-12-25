@@ -2006,11 +2006,14 @@
   function submissions(me) {
     var loc = ui.adm.loc;
     var open = St.openPeriod(S, loc);
-    var p = ui.adm.subPeriod && ui.adm.subPeriod.unit === open.unit && ui.adm.subPeriodLoc === loc ? ui.adm.subPeriod : open;
+    var p = ui.adm.subPeriod && ui.adm.subPeriod.unit === open.unit && ui.adm.subPeriodLoc === loc ? ui.adm.subPeriod :
+      ((gmTargets().chase.filter(function (x) { return x.loc === loc; })[0] || {}).period || open); // 最初の画面の「希望の未提出」と同じ期間を先に開く（再回収中なら、その週）
     ui.adm.subPeriod = p;
     ui.adm.subPeriodLoc = loc;
     var deadline = St.deadlineOf(S, loc, p);
     var closed = St.isClosed(S, loc, p);
+    var collectAt = St.collectionOf(S, p).collectAt;
+    var started = E.isPast(collectAt, St.now()); // まだ回収を始めていない期間は「未提出」と言わず、催促も出さない
     var staff = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === loc; });
     var stat = {};
     staff.forEach(function (u) { stat[u.id] = St.submissionStatus(S, u, p); });
@@ -2022,7 +2025,7 @@
     var la = (S.lateAllow || {})[loc + '|' + p.id] || { all: false, uids: [] };
 
     var html = '<section class="card"><h1 class="h1">' + icon('send') + ' ' + esc(t('navSubs')) + '</h1>' + navRow('subperiod', periodLabel(p)) +
-      '<div class="sub-summary"><p class="big">' + esc(t('submittedCount', done.length, staff.length)) + '</p>' +
+      '<div class="sub-summary"><p class="big">' + esc(started ? t('submittedCount', done.length, staff.length) : t('collectFrom', fmtDT(collectAt, true))) + '</p>' +
       '<div class="deadline-bar' + (closed ? ' is-closed' : '') + '"><span class="dl-icon" aria-hidden="true">⏰</span><span class="dl-main"><strong>' + esc(closed ? t('deadlineEndedAt', fmtDL(deadline, true)) : t('deadlineUntil', fmtDL(deadline, true))) + '</strong>' +
       '<span class="small">' + esc(t('unitIs', unitLabel(p.unit)) + '・' + t('publishPlanAt', fmtDT(St.publishPlanOf(S, loc, p), true))) + '</span></span>' +
       (canDo('periodUnit') ? '<button type="button" class="btn btn-sm" data-act="dlopen" aria-expanded="' + !!ui.adm.dlOpen + '">' + esc(t('dlChange')) + '</button>' : '') + '</div></div>';
@@ -2037,8 +2040,9 @@
     }
 
     // 未提出・期限超過の人（催促）
-    html += '<h2 class="h2">' + esc(t('notSubmittedList')) + '（' + missing.length + '）</h2>';
-    if (!missing.length) html += '<p class="ok-line">' + esc(t('everyoneSubmitted')) + '</p>';
+    if (started) html += '<h2 class="h2">' + esc(t('notSubmittedList')) + '（' + missing.length + '）</h2>';
+    if (!started) html += '<p class="muted">' + esc(t('collectFromHelp')) + '</p>';
+    else if (!missing.length) html += '<p class="ok-line">' + esc(t('everyoneSubmitted')) + '</p>';
     else {
       var req = { type: 'remind', loc: loc, caseKey: p.id, to: picks.ids };
       var cs = St.cooldownStatus(S, req);
@@ -2792,7 +2796,7 @@
       case 'snav': M.storeDate = E.addDays(M.storeDate, Number(v) * (M.storeMode === 'week' ? 7 : 1)); break;
 
       // ---- 管理者 ----
-      case 'tab': A.tab = v; A.gap = null; A.editing = null; A.moreOpen = false; window.scrollTo(0, 0); break;
+      case 'tab': A.tab = v; if (v === 'subs') A.subPeriod = null; A.gap = null; A.editing = null; A.moreOpen = false; window.scrollTo(0, 0); break;
       case 'more': A.moreOpen = !A.moreOpen; break;
       case 'shiftmenu': A.shiftOpen = !A.shiftOpen; A.moreOpen = false; break;
       case 'pickstore': A.loc = v; A.gap = null; A.cell = null; A.makePeriod = null; A.subPeriod = null; if (A.tab !== 'shifts') A.tab = 'make'; window.scrollTo(0, 0); break;

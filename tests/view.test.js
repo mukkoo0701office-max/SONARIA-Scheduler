@@ -156,13 +156,13 @@ test('週の表: 前後の週も組んであっても、赤い不足と上の大
   assert.ok(red > 0, '空きのある例を確かめられていない');
 });
 
-test('日の表: まだ組んでいない日は、赤い「不足」ではなく「必要な人数」として出す', () => {
+test('日の表: まだ組んでいない日は、赤い「不足」ではなく「これから入れる人数」として出す', () => {
   const v = boot(NOW);
   v.press('allopen', { 'data-v': 's3' });
   v.press('openday', { 'data-d': '2027-01-20' });
   assert.match(v.text(), /まだ組んでいません/);
-  assert.match(v.text(), /必要な人数/);
-  assert.match(v.text(), /\d名必要/);
+  assert.match(v.text(), /これから入れる人数/);
+  assert.match(v.text(), /あと\d名/);
   assert.ok(!/\d名不足|class="gap-n"/.test(v.root.innerHTML));
 });
 
@@ -190,12 +190,21 @@ test('「未公開◯件」の「開く」を押すと、同じ件数の期間�
   assert.deepEqual(check(c).map((x) => x.d + x.n).sort(), before.map((x) => x.d + x.n).sort());
 });
 
-test('最初の画面の「希望の未提出」は、店舗の行と下のまとめで同じ人数（締切の前も後も）', () => {
-  [NOW, '2026-12-27T01:30:00+09:00', '2026-12-31T10:00:00+09:00'].forEach((iso) => {
+test('最初の画面の「希望の未提出」は、店舗の行・下のまとめ・「提出・連絡」で同じ人数（締切の前も後も）', () => {
+  [NOW, '2026-12-27T01:30:00+09:00', '2026-12-29T10:00:00+09:00', '2026-12-31T10:00:00+09:00'].forEach((iso) => {
     const v = boot(iso, 'ja', boot(NOW).mem);
     const rows = nearRows(v.root.innerHTML, 'nearstore').map((r) => Number((r.html.match(/希望の未提出 (\d+)名/) || [0, 0])[1]));
     const total = v.text().match(/希望をまだ出していない人\n(\d+)名/);
     assert.equal(rows.reduce((p, q) => p + q, 0), total ? Number(total[1]) : 0, iso);
+    // 上の「提出・連絡」を開いても同じ人数。まだ回収を始めていない週は「未提出」と言わない
+    nearRows(v.root.innerHTML, 'nearstore').forEach((r, i) => {
+      v.press('pickstore', { 'data-v': r.id });
+      v.press('tab', { 'data-v': 'subs' });
+      const m = v.text().match(/未提出の人（(\d+)）/);
+      assert.equal(m ? Number(m[1]) : 0, rows[i], iso + ' ' + r.id);
+      if (!m) assert.match(v.text(), /希望の回収は .+ から/);
+      v.press('tab', { 'data-v': 'tasks' });
+    });
   });
 });
 
