@@ -448,7 +448,7 @@
       tasksNone: 'いま対応が必要なことはありません。',
       kDrafts: function (n) { return '未公開 ' + n + '件'; },
       kBreaks: function (n) { return '休憩の確認 ' + n + '件'; },
-      kFixedReq: function (n) { return '固定シフトの申請 ' + n + '件'; },
+      kFixedReq: function (n) { return '固定の申請 ' + n + '件'; },
       kLateReq: function (n) { return '変更の申請 ' + n + '件'; },
       kMissing: function (n) { return '希望の未提出 ' + n + '名'; },
       nearTitle: '直近の空き',

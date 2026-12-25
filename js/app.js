@@ -1133,10 +1133,10 @@
         '<b' + (small ? ' class="is-long"' : '') + '>' + esc(pctText(x)) + '</b><small' + (fmtQ(x.short).length > 4 ? ' class="is-long"' : '') + '>' + esc(t('nearHours', fmtQ(x.short))) + '</small>';
     return '<span class="near-cell ' + lv + '"><span class="sr-only">' + esc(t('nearCol', n)) + ' </span>' + body + '</span>';
   }
-  function nearCells(loc, name, color, sub) {
+  function nearCells(loc, name, color, sub) { // sub: { badge: 急ぎの札, text: 残りの仕事 }（最初の画面だけ）
     var x = nearOf(loc);
-    return '<span class="near-name"><span class="store-dot" style="--store:' + color + '" aria-hidden="true"></span><span>' + esc(name) + '</span></span>' +
-      St.NEAR.map(function (n) { return nearCell(x[n], n); }).join('') + (sub ? '<span class="near-sub">' + sub + '</span>' : '');
+    return '<span class="near-name"><span class="store-dot" style="--store:' + color + '" aria-hidden="true"></span><span class="near-id"><span>' + esc(name) + '</span>' + (sub ? sub.badge : '') + '</span></span>' +
+      St.NEAR.map(function (n) { return nearCell(x[n], n); }).join('') + (sub ? '<span class="near-sub">' + sub.text + '</span>' : '');
   }
   // 店舗に残っている仕事を1行で（最初の画面の店舗の行）
   function todoLine(me, loc, tasks) {
@@ -1145,7 +1145,7 @@
     var parts = tasks.filter(function (k) { return k.v === loc && k.short; }).map(function (k) { return k.short; });
     if (missing) parts.push(t('kMissing', missing));
     var u = urgency(loc);
-    return '<span class="urg urg-' + u + '">' + esc(t('urg_' + u)) + '</span><span class="near-todo">' + esc(parts.length ? t('nearTodo', parts.join(t('listSep'))) : t('nearTodoNone')) + '</span>';
+    return { badge: '<span class="urg urg-' + u + '">' + esc(t('urg_' + u)) + '</span>', text: esc(parts.length ? t('nearTodo', parts.join(t('listSep'))) : t('nearTodoNone')) };
   }
   function nearDrafts() {
     var end = E.addDays(S.today, 6);
@@ -1416,7 +1416,7 @@
       (ov ? '<div class="tl-ovrow">' + ov + '</div>' : '') +
       '<div class="tl-strip" aria-hidden="true">' + cells + '</div>' +
       '<div class="tl-nums" aria-hidden="true">' + nums + '</div>' + bars + '</div></div>' +
-      '<p class="legend small" aria-hidden="true"><span class="lg c-short"></span>' + esc(t('shortages')) + ' <span class="lg c-ok"></span>' + esc(t('ok')) + ' <span class="lg c-over"></span>' + esc(t('overages')) + ' <span class="lg lg-break"></span>' + esc(t('breakPlanned')) + '</p>';
+      '<p class="legend small" aria-hidden="true">' + [['c-short', t('shortages')], ['c-ok', t('ok')], ['c-over', t('overages')], ['lg-break', t('breakPlanned')]].map(function (x) { return '<span class="lg-item"><span class="lg ' + x[0] + '"></span>' + esc(x[1]) + '</span>'; }).join('') + '</p>';
   }
 
   function candidatePanel(loc, d) {
