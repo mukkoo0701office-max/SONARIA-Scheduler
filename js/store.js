@@ -7,15 +7,19 @@
  *   - 通知のクールタイムは、保存済みの送信履歴（notifyLog）で判定する → 画面を開き直しても、別の画面からでも有効
  *   TODO: 本番は Edge Function で同じ検証を行い、(種類・店舗・案件・対象者・時間枠) の一意制約で二重送信を防ぐ
  *
- * テストデータ: 架空の会社「デモ食堂」の10店舗のクルー（架空。各店舗21名・同じパターン構成、計210名。手で操作するのは5名で、ほかは自動で応答）＋ GM テスター1名 ＋ AM テスター1名
+ * テストデータ: 架空の会社「デモ食堂」の5店舗のクルー（架空。各店舗20名・同じパターン構成、計100名。手で操作するのは5名で、ほかは自動で応答）＋ GM テスター1名 ＋ AM テスター1名
  *   すべて isTester: true。本番環境（window.SONARIA_ENV === 'production'）では作らない
  */
 (function () {
   'use strict';
   var E = window.SchedEngine;
-  var KEY = 'sonaria-scheduler:v6';
-  var OLD_KEYS = ['sonaria-scheduler:v5', 'sonaria-scheduler:v4', 'sonaria-scheduler:v3']; // 以前の保存先。見つかれば引き継ぐ（消さない）
-  var VERSION = 6;
+  var KEY = 'sonaria-scheduler:v7';
+  /*
+   * 以前の保存先。本番のデータは引き継ぐ（migrate）。体験版は、店舗の数と所属が変わったので、新しい5店舗で始め直す
+   * どちらも以前の保存は消さない（体験版で、ブラウザの空きが足りずに新しい保存ができないときだけ消す。write を参照）
+   */
+  var OLD_KEYS = ['sonaria-scheduler:v6', 'sonaria-scheduler:v5', 'sonaria-scheduler:v4', 'sonaria-scheduler:v3'];
+  var VERSION = 7;
   var memory = null; // localStorage が使えないときの退避先
   var nowOverride = null; // テスト用の「現在時刻」（保存しない）
   var CLOCK_KEY = 'sonaria.testClock'; // テスト環境だけ: 時刻を進めるためのずれ（ミリ秒）
@@ -83,9 +87,9 @@
   var ALL_RANGE = { from: 0, to: h(24) };
 
   /*
-   * 店舗マスター: 体験版の架空の会社「デモ食堂」の10店舗（実在の会社・店舗とは関係ない）
+   * 店舗マスター: 体験版の架空の会社「デモ食堂」の5店舗（実在の会社・店舗とは関係ない。2026-12-26 運営者の指示で10店舗から減らした）
    * ブロックの所属は blockStatus: 'candidate'（候補）。GM が後から確定・修正する
-   * ID は以前のデータと揃えている（同じ店舗は同じ ID）
+   * ID は以前のデータと揃えている（同じ店舗は同じ ID。s3 は「中央店」から「中央口店」に改めた店舗）
    */
   var COMPANY = { ja: 'デモ食堂', en: 'Demo Diner' };
   var BLOCK = 'エリアA';
@@ -93,23 +97,17 @@
   var STORE_DEFS = [
     { id: 's11', name: storeName('北口店', 'North Exit') },
     { id: 's12', name: storeName('南口店', 'South Exit') },
-    { id: 's3', name: storeName('中央店', 'Central') },
-    { id: 's1', name: storeName('本町店', 'Honmachi') },
-    { id: 's2', name: storeName('駅前通り店', 'Station Street') },
-    { id: 's9', name: storeName('川沿い店', 'Riverside') },
-    { id: 's5', name: storeName('港町店', 'Harbor Town') },
-    { id: 's13', name: storeName('緑町店', 'Midori-cho') },
-    { id: 's6', name: storeName('桜通り店', 'Sakura Street') },
-    { id: 's14', name: storeName('東町店', 'Higashi-machi') }
+    { id: 's15', name: storeName('東口店', 'East Exit') },
+    { id: 's16', name: storeName('西口店', 'West Exit') },
+    { id: 's3', name: storeName('中央口店', 'Central Exit') }
   ];
   // 画面・お知らせで使う短い店名（会社名を省く）
   function shortName(l) {
     var n = (l.name && (l.name.ja || l.name)) || '';
     return n.indexOf(COMPANY.ja + ' ') === 0 ? n.slice(COMPANY.ja.length + 1) : n;
   }
-  // 改訂前（v4）の候補で、改訂版に無い店舗。データとの関連があるため削除せず「無効（候補から外した）」にする
-  var REMOVED_V4 = ['s4', 's7', 's8', 's10'];
-  // v3 → v4 の引き継ぎで付ける仮の店舗名（s1〜s10。v4 → v5 で有効な店舗は STORE_DEFS の名前になる）
+  // 以前の版にあって、いまの5店舗に無い店舗。引き継ぐときは削除せず「無効」にし、名前も旧店舗の番号に改める（勤務・履歴との関連を残す）
+  var OLD_STORES = ['s1', 's2', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's13', 's14'];
   function oldStoreName(id) { return { ja: COMPANY.ja + ' 旧店舗' + id.slice(1) + '号', en: COMPANY.en + ' Former store No.' + id.slice(1) }; }
 
   /*
@@ -117,20 +115,18 @@
    *   wishUnit: 希望を集める単位（week / 2week / month）
    *   leadDays・deadlineMin: 締切 = 期間の開始の leadDays 日前の deadlineMin 分（1440 = 24:00）
    *   publishLead・publishMin: シフト確定予定 = 期間の開始の publishLead 日前の publishMin 分
-   * 初期値: 3店目（中央店）は週ごと・締切7日前（締切後〜開始前の期間ができ「期限超過」を試せる）、
-   *         4店目（本町店）は2週ごと・締切18:00、ほかは月ごと・10日前の24:00
+   * 初期値: どの店舗も1週間ごと。5店舗が同じ週を組むので、店舗どうしの数字をそのまま比べられる
+   *   （以前は店舗ごとに週・2週・月が混ざり、月の後半に開くと、見本の希望がまだ無い2か月先を組んで「充足率 1.7%」になっていた）
    */
-  function makeLocation(def, i) {
+  function makeLocation(def) {
     return {
       id: def.id, name: clone(def.name), tz: 'Asia/Tokyo', window: clone(ALL_RANGE),
       block: BLOCK, blockStatus: 'candidate', active: true,
-      wishUnit: i === 2 ? 'week' : i === 3 ? '2week' : 'month',
-      leadDays: i === 2 ? 7 : i === 3 ? 5 : 10,
-      deadlineMin: i === 3 ? h(18) : h(24),
-      publishLead: i === 2 ? 2 : 3, publishMin: h(18)
+      wishUnit: 'week', leadDays: 7, deadlineMin: h(24),
+      publishLead: 3, publishMin: h(18)
     };
   }
-  function makeLocations() { return STORE_DEFS.map(makeLocation); }
+  function makeLocations() { return STORE_DEFS.map(function (def) { return makeLocation(def); }); }
 
   // 役職マスター: 管理職は GM・AM の2種類だけ。通常スタッフはクルー
   var ROLES = [
@@ -204,13 +200,13 @@
    * 残りはヘルプ（ほかの店舗のクルー）で埋める
    * 確かめ方: tests/simulation.test.js「充足率」。雛形・パターン・希望の作り方を変えたら測り直す
    */
-  var CREW_COUNTS = { s11: 20, s12: 20, s3: 20, s1: 20, s2: 20, s9: 20, s5: 20, s13: 20, s6: 20, s14: 20 };
+  var CREW_COUNTS = { s11: 20, s12: 20, s15: 20, s16: 20, s3: 20 };
   var CREW_DEFAULT = 20;
   /*
    * 手で操作するテスター（ログイン画面に出すのはこの5名だけ）。ほかのクルーは自動で応答するテスター
    * [店舗の並び順, 店舗の中の番号] → 番号ごとのパターン（PATTERNS[k % 13]）
-   *   テスター1: 北口店・希望未提出 / 2: 南口店・全時間帯 / 3: 中央店・期限超過
-   *   4: 本町店・例外日あり（応援登録あり） / 5: 駅前通り店・提出済み
+   *   テスター1: 北口店・希望未提出 / 2: 南口店・全時間帯 / 3: 東口店・期限超過
+   *   4: 西口店・例外日あり（応援登録あり） / 5: 中央口店・提出済み
    */
   var MANUAL = [[0, 10], [1, 5], [2, 12], [3, 9], [4, 11]];
   function manualNo(li, k) {
@@ -275,7 +271,7 @@
     }
     // title: 役職マスターの GM / AM。role は画面の権限（corp=全店、store=担当店舗だけ）
     users.push({ id: 'a_corp', testerId: 'T-GM', order: 0, name: '高橋 誠', email: 'gm@example.test', title: 'GM', role: 'corp', locationIds: locations.map(function (l) { return l.id; }), isTester: true });
-    users.push({ id: 'a_am1', testerId: 'T-AM', order: 0, name: '渡辺 彩花', email: 'am@example.test', title: 'AM', role: 'store', locationIds: locations.slice(0, 5).map(function (l) { return l.id; }), isTester: true });
+    users.push({ id: 'a_am1', testerId: 'T-AM', order: 0, name: '渡辺 彩花', email: 'am@example.test', title: 'AM', role: 'store', locationIds: locations.slice(0, 3).map(function (l) { return l.id; }), isTester: true });
     return users;
   }
 
@@ -484,6 +480,27 @@
     var mine = assigns.filter(function (a) { return a.locationId === loc; });
     dates.forEach(function (d) { var f = E.fill(requirementsFor(state, loc, d), mine, d); need += f.need; have += f.have; });
     return need ? have / need : 1;
+  }
+  /*
+   * 画面に出す「まだ埋まっていない時間」（1店舗・1つの期間）
+   *   need: 必要な時間 / short: まだ埋まっていない時間（どちらも 15分×人 の数。4で割ると時間）
+   *   15分ごとに数え、必要より多い時間は数えない。だから、人が余っている時間が、足りない時間を打ち消すことはない
+   *   made: この期間の勤務が1件でも入っているか（仮シフトを組む前は「100% 空き」ではなく「まだ組んでいない」と出す）
+   *   days: 日ごとの { date, need, short, gaps: [{ from, to, count }] }
+   */
+  function shortOf(state, loc, dates, assigns) {
+    var mine = (assigns || state.assignments).filter(function (a) { return a.locationId === loc; });
+    var set = {};
+    dates.forEach(function (d) { set[d] = true; });
+    var out = { need: 0, short: 0, made: mine.some(function (a) { return set[a.date]; }), days: [] };
+    dates.forEach(function (d) {
+      var req = requirementsFor(state, loc, d);
+      var f = E.fill(req, mine, d);
+      out.need += f.need;
+      out.short += f.need - f.have;
+      out.days.push({ date: d, need: f.need, short: f.need - f.have, gaps: E.shortages(req, mine, d) });
+    });
+    return out;
   }
   // 埋まっていない時間（日ごと）。[{ date, from, to, count }]
   function gapsOf(state, loc, dates, assigns) {
@@ -697,7 +714,10 @@
   function seedTesters(state, rand, counts) {
     var cur = state.currentMonth;
     state.seedMonth = cur; // テスターの希望の並びの起点（wishRec）
-    var next = shiftMonth(cur, 1);
+    // 見本の希望を作る日: 今月と来月。GM が店舗を「月ごと」に変えると、月の後半は再来月まで受け付けるので、その月の終わりまで足す
+    var wishDates = E.monthDates(cur).concat(E.monthDates(shiftMonth(cur, 1)));
+    var monthOpen = E.openPeriodAt('month', now(), function (p) { return collectionOf(state, p).deadline; });
+    for (var wd = E.addDays(wishDates[wishDates.length - 1], 1); wd <= monthOpen.end; wd = E.addDays(wd, 1)) wishDates.push(wd);
     var locs = activeLocations(state);
     var users = buildTesters(rand, locs, counts);
     var crews = users.filter(function (u) { return u.role === 'employee'; });
@@ -736,10 +756,10 @@
       if (rand() < 0.5) ps[0] = { name: '授業後', from: h(17), to: h(22), pref: false };
       if (rand() < 0.3) ps[1] = { name: '短時間', from: h(10), to: h(14), pref: false };
       state.personalStamps[u.id] = ps;
-      // 希望: 今月と来月（未提出の人は受付中の期間から先を空ける。勤務不可の日は入れない）
+      // 希望: wishDates の日（未提出の人は受付中の期間から先を空ける。勤務不可の日は入れない）
       // 希望の出し方は「店舗の中で k 番目の人」ごとに共通の並びを、店舗ごとに1週ずつずらして使う
       // （どの店舗にも同じような希望の人がそろい、店舗による偏りが出ない）
-      E.monthDates(cur).concat(E.monthDates(next)).forEach(function (d) {
+      wishDates.forEach(function (d) {
         if (pat.status === 'unsubmitted' && d >= open.start) return;
         if (E.isNgDay(prof, d)) return;
         var rec = wishRec(state, u, d);
@@ -753,7 +773,7 @@
     state.fixedPatterns.push({ id: 'fx2', userId: byLoc(1)[3].id, locationId: locs[1].id, days: [2, 4], from: h(18), to: h(22) });
     var req0 = byLoc(2)[0];
     state.profiles[req0.id].fixedRequest = { days: [6, 0], from: h(9), to: h(14), note: '土日は固定で入りたいです', status: 'pending', at: nowIso() };
-    // ヘルプ要請の例: 中央店が、受付中の期間の最初の土曜 18:00〜22:00 に1名（募集期限は2日前の15:30）
+    // ヘルプ要請の例: 中央口店が、受付中の期間の最初の土曜 18:00〜22:00 に1名（募集期限は2日前の15:30）
     var hp = openPeriod(state, 's3');
     var sat = hp.start;
     while (E.weekday(sat) !== 6) sat = E.addDays(sat, 1);
@@ -838,6 +858,8 @@
    * v3 → v4: 時間帯マスター・店舗10店（改訂前）・役職 GM/AM・個人設定
    * v4 → v5: 店舗候補を改訂（改訂版に無い4店は削除せず無効に）、期限の時刻・通知の送信履歴・テスター印
    * v5 → v6: 体験版の架空の会社「デモ食堂」の店名・ブロック名に改める（希望・シフト・提出・履歴はそのまま）
+   * v6 → v7: 店舗を5つ（北口・南口・東口・西口・中央口）にする。ほかの店舗は削除せず無効に
+   * 使うのは本番の環境だけ。体験版（テスト環境）は read() で新しい5店舗の見本を作り直す
    */
   /*
    * 店舗の名前を変え、画面に出る文（AM の名前・お知らせ・履歴・ヘルプのひとこと）に残る古い店名も新しい店名に置き換える
@@ -893,25 +915,12 @@
       s.version = 4;
     }
     if (s.version === 4) {
-      // 店舗: 改訂版の名前・並びに。改訂版に無い店舗は削除せず無効にする（勤務・履歴との関連を残す）
-      var order = {};
-      var renames = [];
-      STORE_DEFS.forEach(function (def, i) {
-        order[def.id] = i;
-        var cur = locationById(s, def.id);
-        if (cur) { renames.push([cur, clone(def.name)]); cur.active = true; cur.block = cur.block || BLOCK; }
-        else { s.locations.push(makeLocation(def, i)); s.templates[def.id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
-      });
-      renameStores(s, renames);
       s.locations.forEach(function (l) {
         if (l.deadlineMin == null) l.deadlineMin = h(24);
         if (l.publishLead == null) { l.publishLead = 3; l.publishMin = h(18); }
-        if (REMOVED_V4.indexOf(l.id) >= 0 && order[l.id] == null) { l.active = false; l.removedFromBlock = true; l.note = '2026-12 の店舗候補改訂で候補から外した'; }
       });
-      s.locations.sort(function (a, b) { return (order[a.id] == null ? 99 : order[a.id]) - (order[b.id] == null ? 99 : order[b.id]); });
       // 試作で作ったアカウントはすべてテスト用（本番の利用者は、まだいない）
       s.users.forEach(function (u) { if (/^(t\d{3}|a_)/.test(u.id)) u.isTester = true; });
-      s.users.forEach(function (u) { if (u.role === 'corp') u.locationIds = s.locations.map(function (l) { return l.id; }); });
       s.settings.cooldowns = clone(COOLDOWNS);
       s.notifyLog = s.notifyLog || [];
       s.periodDeadlines = s.periodDeadlines || {};
@@ -920,18 +929,28 @@
       s.version = 5;
     }
     if (s.version === 5) {
-      // 店名・ブロック名を体験版の架空の名前にする（無効にした店舗も、古い名前を残さない）
-      var list = [];
-      STORE_DEFS.forEach(function (def, i) {
-        var cur = locationById(s, def.id);
-        if (cur) list.push([cur, clone(def.name)]);
-        else { s.locations.push(makeLocation(def, i)); s.templates[def.id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
-      });
-      s.locations.forEach(function (l) { if (REMOVED_V4.indexOf(l.id) >= 0) list.push([l, oldStoreName(l.id)]); });
-      renameStores(s, list);
-      s.locations.forEach(function (l) { if (STORE_DEFS.some(function (d) { return d.id === l.id; }) || REMOVED_V4.indexOf(l.id) >= 0) l.block = BLOCK; });
       if (s.templates.hq) s.templates.hq.name = clone(HQ_TEMPLATE.name);
       s.version = 6;
+    }
+    if (s.version === 6) {
+      // 店名・ブロック名は架空の名前にする（無効にした店舗も、古い名前を残さない）
+      var order = {};
+      var list = [];
+      STORE_DEFS.forEach(function (def, i) {
+        order[def.id] = i;
+        var cur = locationById(s, def.id);
+        if (cur) { list.push([cur, clone(def.name)]); cur.active = true; cur.block = BLOCK; }
+        else { s.locations.push(makeLocation(def)); s.templates[def.id] = { copiedFrom: 'hq', days: clone(s.templates.hq.days) }; }
+      });
+      s.locations.forEach(function (l) {
+        if (OLD_STORES.indexOf(l.id) < 0) return;
+        list.push([l, oldStoreName(l.id)]);
+        l.active = false; l.removedFromBlock = true; l.block = BLOCK; l.note = '2026-12-26 に5店舗へ減らしたときに外した';
+      });
+      renameStores(s, list);
+      s.locations.sort(function (a, b) { return (order[a.id] == null ? 99 : order[a.id]) - (order[b.id] == null ? 99 : order[b.id]); });
+      s.users.forEach(function (u) { if (u.role === 'corp') u.locationIds = s.locations.map(function (l) { return l.id; }); });
+      s.version = 7;
     }
     return s;
   }
@@ -940,6 +959,8 @@
     try {
       var raw = window.localStorage.getItem(KEY);
       if (!raw) {
+        // 体験版は引き継がない（load が、新しい5店舗の見本を作る）。保存できないブラウザでは、画面の中に持っている分を使う
+        if (isTestEnv()) return memory;
         // 以前の保存先にデータがあれば引き継ぐ（以前のデータは消さずに残す）
         for (var i = 0; i < OLD_KEYS.length; i++) {
           var old = window.localStorage.getItem(OLD_KEYS[i]);
@@ -951,7 +972,14 @@
   }
   function write(state) {
     memory = state;
-    try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* 保存できない環境では、この画面の中だけで保持する */ }
+    var raw = JSON.stringify(state);
+    try { window.localStorage.setItem(KEY, raw); return; } catch (e) { /* 空きが足りないか、保存できない環境 */ }
+    if (!isTestEnv()) return;
+    // 体験版: 以前の版の見本データが場所をふさいでいることがある。もう使わないので空けて、もう一度だけ保存する
+    try {
+      OLD_KEYS.forEach(function (k) { window.localStorage.removeItem(k); });
+      window.localStorage.setItem(KEY, raw);
+    } catch (e2) { /* 保存できない環境では、この画面の中だけで保持する */ }
   }
   /*
    * 通知を1件送る（保存はしない。send / sendMany から使う）
@@ -1378,6 +1406,7 @@
     linkHelp: linkHelp,
     nearFor: nearFor,
     rateOf: rateOf,
+    shortOf: shortOf,
     gapsOf: gapsOf,
     enabledStamps: enabledStamps,
     stampRanges: stampRanges,
