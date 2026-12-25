@@ -865,7 +865,7 @@
       if (!bx) return '';
       return '<span class="tl-break" style="left:' + ((bx.from - ax.from) / (ax.to - ax.from) * 100) + '%;width:' + ((bx.to - bx.from) / (ax.to - ax.from) * 100) + '%"></span>';
     }).join('');
-    return '<div class="tl-row"><p class="tl-who"><strong>' + esc(userById(a.userId).name) + '</strong><span class="tnum">' + esc(rangeText(a.from, a.to)) + '</span></p>' +
+    return '<div class="tl-row"><p class="tl-who"><strong>' + esc(userById(a.userId).name) + '</strong><span class="tnum">' + esc(a.date === d ? rangeText(a.from, a.to) : t('fromPrevDay', tm(a.from) + '〜' + tm(a.to - DAY))) + '</span></p>' + // 前の日の夜勤は「前日22:00〜07:00」
       '<div class="tl-track" aria-hidden="true"><span class="tl-bar' + (a.status === 'draft' ? ' draft' : '') + (cls || '') + '" style="left:' + (ax.from / DAY * 100) + '%;width:' + ((ax.to - ax.from) / DAY * 100) + '%">' + brk + '</span></div></div>';
   }
 

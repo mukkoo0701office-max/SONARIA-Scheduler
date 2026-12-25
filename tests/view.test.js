@@ -207,7 +207,7 @@ test('日のシフト: 目盛りは1時間ごと。名前と時間が、棒の�
     assert.equal([...h.matchAll(/>(\d+)</g)].map((m) => m[1]).join(), Array.from({ length: 24 }, (_, i) => i).join());
     const who = [...v.root.innerHTML.matchAll(/tl-who"><strong>([^<]+)<\/strong><span class="tnum">([^<]+)</g)];
     assert.ok(who.length > 5);
-    who.forEach((m) => assert.match(m[2], /^\d{2}:\d{2}〜(翌)?\d{2}:\d{2}$/));
+    who.forEach((m) => assert.match(m[2], /^(前日)?\d{2}:\d{2}〜(翌)?\d{2}:\d{2}$/));
   });
 });
 
