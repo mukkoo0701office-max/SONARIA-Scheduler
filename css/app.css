@@ -3,7 +3,7 @@
  * 色は STRAURA のサイトとは分ける（2026-12-26 運営者の指示「店舗のクリーンさが出る、もっと好感度の高い色で」）。
  * 一言でいうと「朝いちばんの、掃除の済んだカフェ」。生成りの地に白いカード、押す所だけ、れんが色
  *   れんが色（--brand）… 押すボタンと、「まだ埋まっていない」。どちらも「ここを見て・ここを押す」の印
- *   緑（--fill）      … 埋まった分だけに使う
+ *   緑（--fill / --ok）… 埋まった分と、入っている勤務だけに使う（埋まるほど緑が増える）
  *   赤（--ng）        … 勤務不可・誤り・消す操作だけに使う
  * 文字に使う色は、白地・生成りの地のどちらでも 4.5:1 以上
  */
@@ -104,7 +104,7 @@ textarea.inp { resize: vertical; }
 .pill-ok { background: var(--ok-bg); color: var(--ok); }
 .pill-warn { background: var(--over-bg); color: var(--over); }
 .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 0 8px; border-radius: 999px; background: var(--subtle); color: var(--ink); border: 1px solid var(--line); }
-.tag-fixed { background: var(--brand); color: #fff; border-color: var(--brand); }
+.tag-fixed { background: var(--ok); color: #fff; border-color: var(--ok); }
 .tag-draft { background: var(--over-bg); color: var(--over); border-color: transparent; border-radius: 999px; padding: 0 6px; }
 details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-height: 44px; display: flex; align-items: center; }
 .bulk { margin-top: 10px; }
@@ -165,6 +165,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .tbl th[scope="row"] { text-align: left; color: var(--ink); font-weight: 700; }
 .cellbtn { width: 100%; min-height: 64px; border-radius: var(--radius-ctl); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; font-weight: 700; font-size: 13px; }
 .cellbtn.is-short { background: var(--short-bg); color: var(--short); border-color: var(--short-line); }
+.cellbtn.is-none { background: #fff; color: var(--muted); }
 .cellbtn.is-ok { background: var(--ok-bg); color: var(--ok); }
 .cell-dim { text-align: center; color: var(--muted); }
 
@@ -184,8 +185,8 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .tl-nums { display: grid; grid-template-columns: repeat(24, 1fr); font-size: 11px; text-align: center; height: 16px; }
 .tl-n.short { color: var(--short); font-weight: 700; }
 .tl-row { position: relative; height: 26px; margin-top: 3px; }
-.tl-bar { position: absolute; top: 0; height: 24px; background: var(--brand); color: #fff; border-radius: 6px; font-size: 11px; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 24px; border-left: 3px solid var(--accent); }
-.tl-bar.draft { background: #fff; color: var(--ink); border: 1px dashed var(--brand); border-left: 3px solid var(--accent); }
+.tl-bar { position: absolute; top: 0; height: 24px; background: var(--ok); color: #fff; border-radius: 6px; font-size: 11px; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 24px; border-left: 3px solid var(--fill); }
+.tl-bar.draft { background: #fff; color: var(--ink); border: 1px dashed var(--ok); border-left: 3px solid var(--fill); }
 .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; color: var(--muted); }
 .lg { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-left: 8px; }
 .lg:first-child { margin-left: 0; }
@@ -225,14 +226,14 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .sub-panel { border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 10px 12px; margin-top: 8px; background: #FDFBF8; }
 .fxdot { width: 18px; height: 3px; border-radius: 2px; background: var(--brand); margin-top: 2px; }
 .day .mk { font-size: 11px; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; max-width: 100%; }
-.day.has-shift { background: var(--brand); color: #fff; border-color: var(--brand); }
-.day.has-shift .fx, .day.has-shift .fx2 { color: #fff; border-color: var(--accent); }
-.day.has-draft { border: 1px dashed var(--brand); }
+.day.has-shift { background: var(--ok); color: #fff; border-color: var(--ok); }
+.day.has-shift .fx, .day.has-shift .fx2 { color: #fff; border-color: var(--fill); }
+.day.has-draft { border: 1px dashed var(--ok); }
 .day .fx2 { font-size: 10px; line-height: 1.2; }
 .review { display: flex; flex-wrap: wrap; gap: 6px 16px; font-weight: 700; margin: 4px 0; }
 
 /* 確定勤務・休憩 */
-.shift-card { border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: var(--radius-ctl); padding: 10px 12px; margin-top: 8px; }
+.shift-card { border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: var(--radius-ctl); padding: 10px 12px; margin-top: 8px; }
 .shift-card.draft { border-left-style: dashed; border-left-color: var(--over); }
 .break-box { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
 .break-box div { display: flex; flex-direction: column; background: var(--subtle); border-radius: 8px; padding: 4px 8px; }
@@ -253,8 +254,8 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .wk-btn { width: 100%; min-height: 48px; border: 1px solid transparent; border-radius: 8px; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 2px; cursor: pointer; }
 .wk-btn:hover { border-color: var(--control); }
 .wk-cell.on .wk-btn { border: 2px solid var(--accent); background: var(--brand-soft); }
-.wk-shift { display: block; background: var(--brand); color: #fff; border-radius: 6px; padding: 1px 4px; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.wk-shift.draft { background: #fff; color: var(--ink); border: 1px dashed var(--brand); }
+.wk-shift { display: block; background: var(--ok); color: #fff; border-radius: 6px; padding: 1px 4px; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wk-shift.draft { background: #fff; color: var(--ink); border: 1px dashed var(--ok); }
 .wk-wish { font-size: 11px; color: var(--muted); }
 .wk-wish.ng { color: var(--ng); }
 .wk-wish.pref { color: var(--ink); font-weight: 700; }
@@ -267,6 +268,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .mday .m4 { font-size: 9px; background: var(--over-bg); color: var(--over); border-radius: 999px; padding: 0 4px; }
 .mday.m-short { border-color: var(--short-line); background: var(--short-bg); }
 .mday.m-short .m1 { color: var(--short); }
+.mday.m-none .m1 { color: var(--muted); }
 .mday.m-ok .m1 { color: var(--ok); }
 
 /* ---------- 雛形 ---------- */
@@ -287,7 +289,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .tl-break { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(255,255,255,.55), rgba(255,255,255,.55) 3px, transparent 3px, transparent 6px); }
 .tl-bar.draft .tl-break { background: repeating-linear-gradient(135deg, rgba(72,52,38,.25), rgba(72,52,38,.25) 3px, transparent 3px, transparent 6px); }
 .tl-bar.me { background: var(--accent); color: var(--ink); font-weight: 700; }
-.lg-break { background: repeating-linear-gradient(135deg, var(--brand), var(--brand) 2px, #fff 2px, #fff 4px); }
+.lg-break { background: repeating-linear-gradient(135deg, var(--ok), var(--ok) 2px, #fff 2px, #fff 4px); }
 
 /* ---------- 2026-12-07 追加: 4タブ・色分け・お知らせ・シフト作成 ---------- */
 .seg-4 { position: sticky; top: 0; z-index: 5; box-shadow: 0 2px 8px rgba(72,52,38,.08); }
@@ -561,7 +563,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .frows li { border-bottom: 1px solid var(--line); }
 .frow { width: 100%; min-height: 60px; padding: 10px 0; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer;
   display: grid; grid-template-columns: minmax(0, 1fr) auto 20px; grid-template-areas: "name side go" "bar bar go" "sub sub go"; align-items: center; gap: 6px 10px; touch-action: manipulation; }
-.frow:hover { background: var(--subtle); }
+.frow:hover { background: var(--brand-soft); }
 .frow-name { grid-area: name; display: flex; align-items: center; gap: 10px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
 .frow .fbar { grid-area: bar; }
 .frow-sub { grid-area: sub; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -570,8 +572,9 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .fs-gap { font-weight: 700; color: var(--short); white-space: nowrap; }
 .fs-ok { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var(--ok); white-space: nowrap; }
 .fs-ok .ico { width: 18px; height: 18px; }
+@media (max-width: 719px) { .fill-lg.is-long .fill-nums { gap: 0 16px; } .fill-lg.is-long .fill-num b { font-size: 36px; } }
 @media (min-width: 720px) {
-  .frow { grid-template-columns: 130px minmax(0, 1fr) 130px 20px; grid-template-areas: "name bar side go" ". sub sub go"; gap: 0 16px; padding: 10px 0; }
+  .frow { grid-template-columns: 130px minmax(0, 1fr) 130px 20px; grid-template-areas: "name bar side go" ". sub sub go"; gap: 0 16px; align-content: center; padding: 10px 0; }
   .frow-sub { margin-top: 2px; }
   .frow .fs-gap, .frow .fs-ok, .frow > .muted { justify-self: end; }
   .fill-num b { font-size: 72px; }

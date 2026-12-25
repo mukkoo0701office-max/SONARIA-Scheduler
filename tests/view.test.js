@@ -81,6 +81,41 @@ test('店舗の画面: 日ごとの時間を足すと、店舗の大きな数字
   });
 });
 
+test('シフト表: まだ組んでいない日は「空き」に数えない。組んだ日だけの数字が、店舗の画面の数字と合う', () => {
+  const v = boot(NOW);
+  v.press('allrun');
+  const row = storeRows(v.root.innerHTML)[0];
+  v.press('allopen', { 'data-v': row.id });
+  v.press('openday', { 'data-d': '2027-01-09' });
+  v.press('view', { 'data-v': 'month' });
+  // 1月は、組んだ1/4〜1/10と、公開済みの1/1〜1/3だけを数える
+  const cells = [...v.root.innerHTML.matchAll(/class="day mday (m-\w+)[^>]*data-d="([\d-]+)"/g)].map((m) => ({ cls: m[1], d: m[2] }));
+  assert.equal(cells.length, 31);
+  cells.forEach((c) => assert.equal(c.cls === 'm-none', c.d > '2027-01-10', c.d + ' ' + c.cls));
+  const big = v.text().match(/まだ埋まっていない\n[\s\S]*?\n([\d,.]+)\n時間ぶん/);
+  assert.ok(num(big[1]) < 60, '組んでいない日まで数えている: ' + big[1]);
+  assert.match(v.text(), /組んだ日だけの数字です/);
+  // 組んだ週は、店舗の画面と同じ数字
+  v.press('view', { 'data-v': 'week' });
+  assert.equal(num(v.text().match(/まだ埋まっていない\n[\s\S]*?\n([\d,.]+)\n時間ぶん/)[1]), row.hours);
+  // 組んでいない週・日
+  v.press('allopen', { 'data-v': row.id });
+  v.press('openday', { 'data-d': '2027-01-20' });
+  ['day', 'week'].forEach((w) => { v.press('view', { 'data-v': w }); assert.match(v.text(), /まだ組んでいません/, w); assert.ok(!/まだ埋まっていない/.test(v.text()), w); });
+});
+
+test('店舗の画面: 入れられる人がもういないときは、押しても何も起きないボタンを出さず、募集へ進むボタンにする', () => {
+  const v = boot(NOW);
+  v.press('allrun');
+  storeRows(v.root.innerHTML).filter((r) => r.hours).forEach((r) => {
+    v.press('allopen', { 'data-v': r.id });
+    const fillBtn = v.root.innerHTML.includes('data-act="mkhelpfill"');
+    if (fillBtn) { v.press('mkhelpfill'); assert.ok(!v.text().includes('希望が合う人がいませんでした'), r.id); }
+    else assert.match(v.text(), /全店舗の画面で、ほかの店のスタッフに募集する/);
+    v.press('tab', { 'data-v': 'tasks' });
+  });
+});
+
 test('どの画面も、日英・店長・担当者・スタッフで壊れずに描ける。外した店舗の名前が出ない', () => {
   const gone = /中央店|本町|駅前通り|川沿い|港町|緑町|桜通り|東町|Honmachi|Riverside|Harbor|Midori|Sakura|Station Street|10店|undefined|NaN|\[object/;
   ['ja', 'en'].forEach((lang) => {

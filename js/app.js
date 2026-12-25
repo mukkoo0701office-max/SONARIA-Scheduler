@@ -316,13 +316,19 @@
   function fillBlock(x, size) {
     var full = !x.short;
     var n = pctNum(x);
-    return '<div class="fill fill-' + size + (full ? ' is-full' : '') + '">' +
+    return '<div class="fill fill-' + size + (full ? ' is-full' : '') + (fmtQ(x.short).length > 5 ? ' is-long' : '') + '">' +
       (full ? '<p class="fill-full">' + icon('check') + esc(t('fillFull')) + '</p>' :
         '<p class="fill-label">' + esc(t('fillLabel')) + '</p>' +
         '<p class="fill-nums"><span class="fill-num">' + '<b>' + esc(n === '<1' ? t('fillLt1Big')[0] : n) + '</b><small>' + esc(n === '<1' ? t('fillLt1Big')[1] : '%') + '</small>' + '</span>' +
         '<span class="fill-num"><b>' + fmtQ(x.short) + '</b><small>' + esc(t('fillHoursUnit')) + '</small></span></p>') +
       fillBar(x) +
       '<p class="fill-note"><span class="fill-key" aria-hidden="true"></span>' + esc(t('fillNote', fmtQ(x.need - x.short), fmtQ(x.need))) + '</p></div>';
+  }
+  // シフト表（月・週・日）用。まだ組んでいない日は「空き」に数えず、組んだ日だけの数字を出す
+  function fillMade(sum) {
+    var made = sum.days.filter(function (x) { return x.made; });
+    if (!made.length) return '<div class="fill fill-sm"><p class="fill-none">' + esc(t('fillNone')) + '</p></div>';
+    return fillBlock(sumShort(made), 'sm') + (made.length < sum.days.length ? '<p class="muted small">' + esc(t('fillMadeOnly')) + '</p>' : '');
   }
   // 一覧の右側の数字（1行に「7%・21時間」）
   function fillSide(x) { return x.short ? '<span class="fs-gap tnum">' + esc(t('fillSide', pctText(x), fmtQ(x.short))) + '</span>' : '<span class="fs-ok">' + icon('check') + esc(t('ok')) + '</span>'; }
@@ -1090,20 +1096,21 @@
     var staff = St.usersForLocation(S, loc);
     var sum = St.shortOf(S, loc, E.monthDates(ym));
     var grid = monthGrid(ym, function (d) {
-      var q = sum.days.filter(function (x) { return x.date === d; })[0].short;
+      var x = sum.days.filter(function (y) { return y.date === d; })[0];
+      var q = x.short;
       var people = {};
       all.forEach(function (a) { if (a.date === d) people[a.userId] = true; });
       var drafts = all.filter(function (a) { return a.date === d && a.status === 'draft'; }).length;
       var wishes = staff.filter(function (u) { var r = availRec(u.id, d); return r && r.status !== 'unavailable'; }).length;
-      return '<button type="button" class="day mday ' + (q ? 'm-short' : 'm-ok') + (d === S.today ? ' today' : '') + '" data-act="openday" data-d="' + d + '" aria-label="' + esc(fmtDate(d) + '：' + (q ? t('shortHours', fmtQ(q)) : t('ok'))) + '">' +
+      return '<button type="button" class="day mday ' + (!x.made ? 'm-none' : q ? 'm-short' : 'm-ok') + (d === S.today ? ' today' : '') + '" data-act="openday" data-d="' + d + '" aria-label="' + esc(fmtDate(d) + '：' + (!x.made ? t('fillNone') : q ? t('shortHours', fmtQ(q)) : t('ok'))) + '">' +
         '<span class="dn">' + Number(d.slice(8)) + '</span>' +
-        '<span class="m1">' + (q ? fmtQ(q) + 'h' : '✓') + '</span>' +
+        '<span class="m1">' + (!x.made ? '—' : q ? fmtQ(q) + 'h' : '✓') + '</span>' +
         '<span class="m2">' + esc(t('peopleShort', Object.keys(people).length)) + '</span>' +
         (ui.adm.showWish ? '<span class="m3">' + esc(t('wishShort', wishes)) + '</span>' : '') +
         (drafts ? '<span class="m4">' + esc(t('unpublished')) + '</span>' : '') +
         (St.overridesOn(S, loc, d).some(function (o) { return o.count === 1; }) ? '<span class="m5">' + esc(t('oneop')) + '</span>' : '') + '</button>';
     });
-    return '<section class="card">' + fillBlock(sum, 'sm') + grid +
+    return '<section class="card">' + fillMade(sum) + grid +
       '<p class="legend small">' + esc(t('monthLegend')) + '</p>' +
       '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="publish" data-v="month"' + permDis('publish') + '>' + esc(t('publishMonth', ymLabel(ym))) + '</button></div></section>';
   }
@@ -1111,7 +1118,7 @@
   function weekView() {
     var loc = ui.adm.loc;
     var dates = E.weekDates(ui.adm.date);
-    var html = '<section class="card">' + fillBlock(St.shortOf(S, loc, dates), 'sm') + '<div class="row-between"><h2 class="h2">' + esc(t('weekTitle')) + '</h2>' +
+    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, dates)) + '<div class="row-between"><h2 class="h2">' + esc(t('weekTitle')) + '</h2>' +
       '<label class="check"><input type="checkbox" data-act="onlyactive"' + (ui.adm.onlyActive ? ' checked' : '') + '> ' + esc(t('onlyActive')) + '</label></div>' +
       '<p class="small muted">' + esc(t('weekHelp')) + '</p>' +
       weekTable(loc, dates, locAssign(loc), { readOnly: false }) +
@@ -1180,7 +1187,7 @@
     var dayList = all.filter(function (a) { return E.onDayAxis(a, d); })
       .sort(function (a, b) { return (a.date === d ? 1 : 0) - (b.date === d ? 1 : 0) || a.from - b.from; });
 
-    var html = '<section class="card">' + fillBlock(St.shortOf(S, loc, [d]), 'sm') + timeline(slots, dayList, d, loc) +
+    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, [d])) + timeline(slots, dayList, d, loc) +
       '<div class="btn-row">' +
       '<button type="button" class="btn" data-act="auto">' + esc(t('autoFill')) + '</button>' +
       '<button type="button" class="btn" data-act="copyweek">' + esc(t('copyLastWeek')) + '</button>' +
@@ -1325,11 +1332,12 @@
       if (bl !== lastBlock) { html += '<tr class="block-row"><th colspan="8" scope="colgroup">' + esc(bl) + '</th></tr>'; lastBlock = bl; }
       html += '<tr><th scope="row">' + esc(locName(l.id)) + '</th>';
       dates.forEach(function (d) {
-        var q = St.shortOf(S, l.id, [d]).short;
+        var x = St.shortOf(S, l.id, [d]).days[0];
+        var q = x.short;
         var drafts = S.assignments.filter(function (a) { return a.locationId === l.id && a.date === d && a.status === 'draft'; }).length;
-        if (ui.adm.onlyShort && !q) { html += '<td class="cell-dim">—</td>'; return; }
-        html += '<td><button type="button" class="cellbtn ' + (q ? 'is-short' : 'is-ok') + '" data-act="open" data-loc="' + l.id + '" data-d="' + d + '">' +
-          '<span>' + esc(q ? t('shortHours', fmtQ(q)) : t('ok')) + '</span>' +
+        if (ui.adm.onlyShort && (!q || !x.made)) { html += '<td class="cell-dim">—</td>'; return; }
+        html += '<td><button type="button" class="cellbtn ' + (!x.made ? 'is-none' : q ? 'is-short' : 'is-ok') + '" data-act="open" data-loc="' + l.id + '" data-d="' + d + '">' +
+          '<span>' + esc(!x.made ? t('fillNoneShort') : q ? t('shortHours', fmtQ(q)) : t('ok')) + '</span>' +
           (drafts ? '<span class="small tag-draft">' + esc(t('unpublished')) + ' ' + drafts + '</span>' : '') + '</button></td>';
       });
       html += '</tr>';
@@ -1505,7 +1513,9 @@
           '<span class="m1">' + (x.short ? fmtQ(x.short) + 'h' : '✓') + '</span></button>';
       }) + '</div><p class="legend small">' + esc(t('mkShortLegend')) + '</p>');
       if (sum.short) {
-        html += me.role === 'corp' ? '<button type="button" class="btn btn-primary btn-block" data-act="mkhelpfill">' + esc(t('mkHelpFill')) + '</button>' :
+        // 希望が合う人がまだいるときだけ「入れる」。いなければ（全店舗の仮シフトで、もう入れてある）全店舗の画面の募集へ進む
+        html += me.role === 'corp' ? (helpFillFor(loc, p).length ? '<button type="button" class="btn btn-primary btn-block" data-act="mkhelpfill">' + esc(t('mkHelpFill')) + '</button>' :
+          '<button type="button" class="btn btn-primary btn-block" data-act="goallstores">' + esc(t('mkGoRecruit')) + '</button>') :
           '<p class="muted small">' + esc(t('mkGapsByGM')) + '</p>';
       }
       html += '<details class="how" data-keep="mkredo"' + (keepOpen('mkredo') ? ' open' : '') + '><summary>' + esc(t('mkRedo')) + '</summary>' +
@@ -1558,10 +1568,21 @@
   }
   // 開いた折りたたみは、描き直しても開いたままにする（data-keep。toggle イベントで覚える）
   function keepOpen(key) { return !!(ui.adm.open && ui.adm.open[key]); }
+  // ほかの店のスタッフのうち、希望が合って入れられる勤務の案。画面とボタンの両方で使うので、データが変わるまで覚えておく
+  var helpCache = null;
+  function helpFillFor(loc, p) {
+    var key = [S.rev, loc, p.id].join('|');
+    if (helpCache && helpCache.key === key) return helpCache.list;
+    var work = S.assignments.slice();
+    var list = [];
+    E.periodDates(p).forEach(function (d) { St.helpFill(S, loc, d, work, NG()).forEach(function (a) { work.push(a); list.push(a); }); });
+    helpCache = { key: key, list: list };
+    return list;
+  }
   // 日ごとの空き（1日1行。押すとその日のシフト表）
   function dayRows(days) {
     return '<ul class="frows">' + days.map(function (x) {
-      var gaps = x.gaps.slice(0, 2).map(function (g) { return t('fillGap', rangeText(g.from, g.to), g.count); }).join('、') + (x.gaps.length > 2 ? t('fillGapMore', x.gaps.length - 2) : '');
+      var gaps = x.gaps.slice(0, 2).map(function (g) { return t('fillGap', rangeText(g.from, g.to), g.count); }).join(t('listSep')) + (x.gaps.length > 2 ? t('fillGapMore', x.gaps.length - 2) : '');
       return '<li><button type="button" class="frow frow-day" data-act="openday" data-d="' + x.date + '"><span class="frow-name">' + esc(fmtDate(x.date)) + '</span>' + fillBar(x) + fillSide(x) +
         (x.short ? '<span class="frow-sub">' + esc(gaps) + '</span>' : '') + icon('chevron', 'frow-go') + '</button></li>';
     }).join('') + '</ul>';
@@ -2791,8 +2812,8 @@
       case 'second': {
         var sr = St.secondRecruit(S, me.name);
         S = sr.state;
-        A.secondResult = sr.ok ? t('gmSecondDone', sr.people, sr.placed) : null;
-        ui.toast = sr.ok ? t('gmSecondToast') : sr.stale ? t('staleBanner') : t('gmNone');
+        if (sr.ok) A.secondResult = t('gmSecondDone', sr.people, sr.placed);
+        ui.toast = sr.ok ? t('gmSecondToast') : sr.stale ? t('staleBanner') : t('gmSecondAgain');
         if (sr.ok) scrollTo = 'allstores';
         break;
       }
@@ -2958,9 +2979,8 @@
       case 'mkhelpfill': {
         if (me.role !== 'corp') break;
         var hp = makePeriodOf(A.loc);
-        var work2 = S.assignments.slice();
-        var hadd = [];
-        E.periodDates(hp).forEach(function (d) { St.helpFill(S, A.loc, d, work2, NG()).forEach(function (a) { work2.push(a); hadd.push(a); }); });
+        var hadd = helpFillFor(A.loc, hp);
+        helpCache = null;
         if (!hadd.length) { ui.toast = t('mkHelpNone'); break; }
         commit(function (st) { hadd.forEach(function (a) { a.id = St.newId(st); a.status = 'draft'; st.assignments.push(a); }); St.linkHelp(st, hadd, 'gm'); },
           { type: 'hHelp', loc: A.loc, detail: t('mkHelpFill') + ' ' + locName(A.loc) + ' ' + periodLabel(hp) + ' +' + hadd.length });

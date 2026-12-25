@@ -493,12 +493,20 @@
     var set = {};
     dates.forEach(function (d) { set[d] = true; });
     var out = { need: 0, short: 0, made: mine.some(function (a) { return set[a.date]; }), days: [] };
+    // その日を含む期間（店舗の募集の単位）に勤務が1件でもあれば「組んだ日」。まだ組んでいない日を「空き」に数えないための印
+    var unit = locationById(state, loc).wishUnit;
+    var madeIn = {};
+    function madeDay(d) {
+      var p = E.periodOf(unit, d);
+      if (!(p.id in madeIn)) madeIn[p.id] = mine.some(function (a) { return a.date >= p.start && a.date <= p.end; });
+      return madeIn[p.id];
+    }
     dates.forEach(function (d) {
       var req = requirementsFor(state, loc, d);
       var f = E.fill(req, mine, d);
       out.need += f.need;
       out.short += f.need - f.have;
-      out.days.push({ date: d, need: f.need, short: f.need - f.have, gaps: E.shortages(req, mine, d) });
+      out.days.push({ date: d, made: madeDay(d), need: f.need, short: f.need - f.have, gaps: E.shortages(req, mine, d) });
     });
     return out;
   }
@@ -780,7 +788,11 @@
     state.helpRequests.push({ id: 'help0', fromLoc: 's3', toGM: true, date: sat, from: h(18), to: h(22), count: 1, note: '夕方のピークに1名お願いします', status: 'open', createdBy: '渡辺 彩花', at: nowIso(), deadlineAt: E.jstAt(E.addDays(sat, -2), h(15.5)), helpers: [], volunteers: [] });
     // 確定シフト: 受付中の期間より前・今日より前の日を、固定シフト → 仮配置案の順に埋めて公開済みにする
     var ng = ngFnFor(state);
-    E.monthDates(cur).forEach(function (d) {
+    //（年末のように週が月をまたぐときも、受付中の期間の前の日まで空けない）
+    var pubDates = E.monthDates(cur);
+    var pubEnd = locs.map(function (l) { return openPeriod(state, l.id).start; }).sort().pop();
+    for (var pd = E.addDays(pubDates[pubDates.length - 1], 1); pd < pubEnd; pd = E.addDays(pd, 1)) pubDates.push(pd);
+    pubDates.forEach(function (d) {
       locs.forEach(function (loc) {
         if (d >= openPeriod(state, loc.id).start) return;
         E.expandFixed(state.fixedPatterns.filter(function (p) { return p.locationId === loc.id; }), [d], state.availability, state.assignments, ng).add.forEach(function (a) {
