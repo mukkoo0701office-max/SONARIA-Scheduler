@@ -12,7 +12,7 @@ function boot(iso, lang, initial) {
   const root = { innerHTML: '', addEventListener: (k, f) => { handlers[k] = f; }, querySelectorAll: () => [], querySelector: () => null };
   const document = { getElementById: (id) => (id === 'app' ? root : null), documentElement: {}, title: '', activeElement: null };
   const localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
-  const offset = Date.parse(iso);
+  let offset = Date.parse(iso);
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(offset); } static now() { return offset; } }
   const window = { localStorage, addEventListener() {}, scrollTo() {} };
   window.self = window;
@@ -24,7 +24,9 @@ function boot(iso, lang, initial) {
     const el = { tagName: 'BUTTON', disabled: false, checked: !!a.checked, getAttribute: (k) => (k in a ? String(a[k]) : null), closest: () => el };
     handlers.click({ target: el });
   };
-  return { root, press, mem, Store: window.SchedStore, E: window.SchedEngine, text: () => root.innerHTML.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '\n').replace(/\n\s*\n+/g, '\n') };
+  // 同じ画面を開いたまま時刻を進める
+  const at = (iso2) => { offset = Date.parse(iso2); press('more'); press('more'); };
+  return { root, press, mem, at, Store: window.SchedStore, E: window.SchedEngine, text: () => root.innerHTML.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '\n').replace(/\n\s*\n+/g, '\n') };
 }
 const NOW = '2026-12-26T06:00:00+09:00';
 const num = (x) => Number(x.replace(/,/g, ''));
@@ -236,6 +238,33 @@ test('締切のあと「提出・連絡」から送るお願いは、最初の�
   w.press('subperiod', { 'data-v': -1 });
   assert.match(w.text(), /再回収の締切も過ぎました/);
   assert.ok(!/remindtext|remindsend/.test(w.root.innerHTML));
+});
+
+test('「提出・連絡」を開いたまま時計を進めても、送る人数は一覧の「未提出の人」と同じ', () => {
+  const nums = (v) => { const x = v.text(); const m = x.match(/未提出の人（(\d+)）/); const b = x.match(/(\d+)名にまとめて送る/); return { list: m ? Number(m[1]) : null, send: b ? Number(b[1]) : null }; };
+  const open = (v, id) => { v.press('pickstore', { 'data-v': id }); v.press('tab', { 'data-v': 'subs' }); };
+  ['s11', 's15'].forEach((id) => {
+    // 送って1人だけ提出 → 開いたまま締切を過ぎる
+    const v = boot(NOW);
+    open(v, id);
+    v.press('remindsend');
+    v.at('2026-12-27T01:01:00+09:00');
+    const n = nums(v);
+    assert.ok(n.list > 0, id);
+    assert.equal(n.send, n.list, id);
+    v.press('remindsend');
+    const s = v.Store.load();
+    s.notifyLog.filter((e) => e.type === 'recollect' && e.loc === id).forEach((e) => { const x = v.Store.submissionFor(s, e.uid, v.E.periodOf('week', '2027-01-04')); assert.ok(!(x && x.submittedAt && Date.parse(x.submittedAt) < Date.parse('2026-12-27T01:00:00+09:00')), '提出した人に送っている'); });
+  });
+  // 回収前の週を開いたまま、回収が始まったあとまで進める
+  const w = boot(NOW);
+  open(w, 's3');
+  w.press('subperiod', { 'data-v': 1 });
+  assert.equal(nums(w).list, null);
+  w.at('2026-12-31T09:30:00+09:00');
+  const m = nums(w);
+  assert.ok(m.list > 0);
+  assert.equal(m.send, m.list);
 });
 
 test('公開する前の勤務は、説明のとおりスタッフの「今月のシフト」に「未確定」と出る', () => {

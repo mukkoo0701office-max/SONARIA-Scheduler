@@ -1141,10 +1141,7 @@
     var n = 0;
     var bot = 0;
     targets.forEach(function (x) {
-      var key = x.loc + '|' + x.period.id;
-      var la = latest.lateAllow[key] = latest.lateAllow[key] || { all: false, uids: [] };
-      la.recollect = { until: x.until, uids: uniq((la.recollect ? la.recollect.uids : []).concat(x.uids)) };
-      var r = sendInto(latest, { type: 'recollect', loc: x.loc, caseKey: x.period.id, to: x.uids, fromName: fromName, text: '【再回収】' + periodText(x.period) + 'のシフト希望がまだ提出されていません。' + fmtShort(x.until) + 'までに提出してください。' }, null);
+      var r = sendInto(latest, { type: 'recollect', loc: x.loc, caseKey: x.period.id, to: x.uids, fromName: fromName, until: x.until, text: '【再回収】' + periodText(x.period) + 'のシフト希望がまだ提出されていません。' + fmtShort(x.until) + 'までに提出してください。' }, null);
       n += r.sent.length;
       if (r.bot) bot += r.bot.submitted;
     });

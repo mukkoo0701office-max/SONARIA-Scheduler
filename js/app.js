@@ -2024,7 +2024,10 @@
     var done = staff.filter(function (u) { return stat[u.id] === 'submitted'; });
     var missing = staff.filter(function (u) { return stat[u.id] !== 'submitted'; });
     var picks = ui.adm.remindPick;
-    if (!picks || picks.key !== loc + p.id) picks = ui.adm.remindPick = { key: loc + p.id, ids: missing.map(function (u) { return u.id; }) };
+    // 送る相手は、いま出していない人だけ。回収が始まった・締切を過ぎたときは、選び直しにする（提出した人・見えていない人に送らない）
+    var pickKey = loc + p.id + (started ? kind : 'before');
+    if (!picks || picks.key !== pickKey) picks = ui.adm.remindPick = { key: pickKey, ids: missing.map(function (u) { return u.id; }) };
+    picks.ids = started && !(closed && !rec) ? picks.ids.filter(function (id) { return stat[id] !== 'submitted'; }) : [];
     if (ui.adm.remindText == null || ui.adm.remindKey !== loc + p.id + until) { ui.adm.remindText = t('remindTemplate', periodLabel(p), fmtDL(until)); ui.adm.remindKey = loc + p.id + until; }
     var la = (S.lateAllow || {})[loc + '|' + p.id] || { all: false, uids: [] };
     var over = closed && !rec; // 再回収の締切も過ぎた週。もう間に合わないので、お願いの文は出さない
@@ -2051,21 +2054,22 @@
     else {
       var req = { type: kind, loc: loc, caseKey: p.id, to: picks.ids };
       var cs = St.cooldownStatus(S, req);
-      html += (over ? '<p class="muted small">' + esc(t('recollectOver')) + '</p>' : '<div class="btn-row tight"><button type="button" class="btn btn-sm btn-ghost" data-act="remindall">' + esc(t('selectAll')) + '</button><button type="button" class="btn btn-sm btn-ghost" data-act="remindnone">' + esc(t('selectNone')) + '</button></div>') + '<ul class="list">' + missing.map(function (u) {
+      html += (over ? '<p class="muted small">' + esc(t(la.all ? 'recollectOverAll' : 'recollectOver')) + '</p>' : '<div class="btn-row tight"><button type="button" class="btn btn-sm btn-ghost" data-act="remindall">' + esc(t('selectAll')) + '</button><button type="button" class="btn btn-sm btn-ghost" data-act="remindnone">' + esc(t('selectNone')) + '</button></div>') + '<ul class="list">' + missing.map(function (u) {
         var on = picks.ids.indexOf(u.id) >= 0;
         var one = St.cooldownStatus(S, { type: kind, loc: loc, caseKey: p.id, to: [u.id] });
         var lastLog = (S.notifyLog || []).filter(function (e) { return e.type === kind && e.loc === loc && e.caseKey === p.id && e.uid === u.id; }).sort(function (x, y) { return y.at - x.at; })[0];
         var allowed = la.all || (la.uids || []).indexOf(u.id) >= 0;
+        var recalled = rec && la.recollect && la.recollect.uids.indexOf(u.id) >= 0; // 再回収を受けて、もう出せる人
         return '<li>' + (over ? '<span class="li-name">' + esc(u.name) + '</span>' : '<label class="check"><input type="checkbox" data-act="remindpick" data-uid="' + u.id + '"' + (on ? ' checked' : '') + '> <span class="li-name">' + esc(u.name) + '</span></label>') +
           '<span class="tag ' + (stat[u.id] === 'late' ? 'tag-ng' : 'tag-draft') + '">' + esc(stat[u.id] === 'late' ? t('stLate') : t('notSubmitted')) + '</span>' +
           (lastLog ? '<span class="muted small">' + esc(t('remindedAt', fmtDT(new Date(lastLog.at).toISOString()))) + (one.blocked.length && one.nextAt ? '・' + esc(t('nextAt', fmtDT(new Date(one.nextAt).toISOString()))) : '') + '</span>' : '') +
-          (stat[u.id] === 'late' && canDo('periodUnit') && !la.all ? '<button type="button" class="btn btn-sm ' + (allowed ? 'btn-primary' : 'btn-ghost') + '" data-act="lateone" data-uid="' + u.id + '">' + esc(allowed ? t('lateAllowed') : t('lateAllow')) + '</button>' : '') + '</li>';
+          (recalled ? '<span class="tag">' + esc(t('canSubmitNow')) + '</span>' : stat[u.id] === 'late' && canDo('periodUnit') && !la.all ? '<button type="button" class="btn btn-sm ' + (allowed ? 'btn-primary' : 'btn-ghost') + '" data-act="lateone" data-uid="' + u.id + '">' + esc(allowed ? t('lateAllowed') : t('lateAllow')) + '</button>' : '') + '</li>';
       }).join('') + '</ul>';
       if (!over) html += '<label class="lbl" for="remindtext">' + esc(t('remindMessage')) + '</label>' +
         '<textarea id="remindtext" class="inp" rows="3" data-act="remindtext">' + esc(ui.adm.remindText) + '</textarea>' +
         (rec && cs.blocked.length && !cs.send.length ? '<p class="cooldown small">' + esc(t('gmChaseWaiting')) + '</p>' : cooldownNote(cs)) +
         '<p class="muted small">' + esc(t('remindNote')) + '</p>' +
-        '<button type="button" class="btn btn-primary btn-block" data-act="remindsend"' + (cs.send.length ? '' : ' disabled') + '>' + esc(cs.send.length ? t('withStore', locName(loc), t('remindSend', cs.send.length)) : t(rec ? 'recollectSentBtn' : 'remindBlocked')) + '</button>';
+        '<button type="button" class="btn btn-primary btn-block" data-act="remindsend"' + (cs.send.length ? '' : ' disabled') + '>' + esc(cs.send.length ? t('withStore', locName(loc), t('remindSend', cs.send.length)) : t(!picks.ids.length ? 'remindPickNone' : rec ? 'recollectSentBtn' : 'remindBlocked')) + '</button>';
     }
     html += '</section>';
 
@@ -3076,6 +3080,7 @@
         else if (v === 'next') { var nx = nextEvent(); if (nx) off += nx - St.now() + 60000; }
         else off += Number(v) * 3600000;
         St.setClockOffset(off);
+        A.nearResult = A.dayResult = A.secondResult = null; // 前の時刻の「◯名に知らせ…」を残さない（組む週も変わることがある）
         S = St.load();
         var tk = St.tick(S);
         if (tk.ok) S = tk.state;
