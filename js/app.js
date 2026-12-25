@@ -1692,7 +1692,7 @@
       (missing ? '<span class="tag tag-draft">' + esc(t('mkMoreMissing', missing)) + '</span>' : '') +
       (breakIssues.length ? '<span class="tag tag-draft">' + esc(t('mkMoreBreaks', breakIssues.length)) + '</span>' : '') + '</summary>';
     html += '<div class="more-sec"><h3 class="h3">' + esc(t('mkCollect')) + '</h3>' +
-      '<p>' + esc(t('submittedCount', done.length, staff.length)) + '</p>' +
+      '<p>' + esc(E.isPast(ct.collectAt, St.now()) ? t('submittedCount', done.length, staff.length) : t('collectFrom', fmtDT(ct.collectAt, true))) + '</p>' +
       '<p class="muted small">' + esc(t('deadline', fmtDL(deadline, true))) + (St.isClosed(S, loc, p) ? '（' + esc(t('closed')) + '）' : '') + '</p>' +
       (missing ? '<button type="button" class="btn" data-act="goremind">' + esc(t('mkRemind', missing)) + '</button>' : '') + '</div>';
     // 固定シフト
@@ -2014,6 +2014,10 @@
     var closed = St.isClosed(S, loc, p);
     var collectAt = St.collectionOf(S, p).collectAt;
     var started = E.isPast(collectAt, St.now()); // まだ回収を始めていない期間は「未提出」と言わず、催促も出さない
+    // 締切を過ぎて再回収ができる間は、最初の画面の「提出のお願いを送る」と同じ再回収として送る（期限も再回収の締切）
+    var rec = St.inRecollect(S, loc, p);
+    var kind = rec ? 'recollect' : 'remind';
+    var until = rec ? St.collectionOf(S, p).recollectDeadline : deadline;
     var staff = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === loc; });
     var stat = {};
     staff.forEach(function (u) { stat[u.id] = St.submissionStatus(S, u, p); });
@@ -2021,12 +2025,13 @@
     var missing = staff.filter(function (u) { return stat[u.id] !== 'submitted'; });
     var picks = ui.adm.remindPick;
     if (!picks || picks.key !== loc + p.id) picks = ui.adm.remindPick = { key: loc + p.id, ids: missing.map(function (u) { return u.id; }) };
-    if (ui.adm.remindText == null || ui.adm.remindKey !== loc + p.id) { ui.adm.remindText = t('remindTemplate', periodLabel(p), fmtDL(deadline)); ui.adm.remindKey = loc + p.id; }
+    if (ui.adm.remindText == null || ui.adm.remindKey !== loc + p.id + until) { ui.adm.remindText = t('remindTemplate', periodLabel(p), fmtDL(until)); ui.adm.remindKey = loc + p.id + until; }
     var la = (S.lateAllow || {})[loc + '|' + p.id] || { all: false, uids: [] };
+    var over = closed && !rec; // 再回収の締切も過ぎた週。もう間に合わないので、お願いの文は出さない
 
     var html = '<section class="card"><h1 class="h1">' + icon('send') + ' ' + esc(t('navSubs')) + '</h1>' + navRow('subperiod', periodLabel(p)) +
       '<div class="sub-summary"><p class="big">' + esc(started ? t('submittedCount', done.length, staff.length) : t('collectFrom', fmtDT(collectAt, true))) + '</p>' +
-      '<div class="deadline-bar' + (closed ? ' is-closed' : '') + '"><span class="dl-icon" aria-hidden="true">⏰</span><span class="dl-main"><strong>' + esc(closed ? t('deadlineEndedAt', fmtDL(deadline, true)) : t('deadlineUntil', fmtDL(deadline, true))) + '</strong>' +
+      '<div class="deadline-bar' + (over ? ' is-closed' : '') + '"><span class="dl-icon" aria-hidden="true">⏰</span><span class="dl-main"><strong>' + esc(over ? t('deadlineEndedAt', fmtDL(deadline, true)) : t(rec ? 'reDeadlineUntil' : 'deadlineUntil', fmtDL(until, true))) + '</strong>' +
       '<span class="small">' + esc(t('unitIs', unitLabel(p.unit)) + '・' + t('publishPlanAt', fmtDT(St.publishPlanOf(S, loc, p), true))) + '</span></span>' +
       (canDo('periodUnit') ? '<button type="button" class="btn btn-sm" data-act="dlopen" aria-expanded="' + !!ui.adm.dlOpen + '">' + esc(t('dlChange')) + '</button>' : '') + '</div></div>';
     // 期限の変更・延長・期限後の提出の許可
@@ -2044,23 +2049,23 @@
     if (!started) html += '<p class="muted">' + esc(t('collectFromHelp')) + '</p>';
     else if (!missing.length) html += '<p class="ok-line">' + esc(t('everyoneSubmitted')) + '</p>';
     else {
-      var req = { type: 'remind', loc: loc, caseKey: p.id, to: picks.ids };
+      var req = { type: kind, loc: loc, caseKey: p.id, to: picks.ids };
       var cs = St.cooldownStatus(S, req);
-      html += '<div class="btn-row tight"><button type="button" class="btn btn-sm btn-ghost" data-act="remindall">' + esc(t('selectAll')) + '</button><button type="button" class="btn btn-sm btn-ghost" data-act="remindnone">' + esc(t('selectNone')) + '</button></div><ul class="list">' + missing.map(function (u) {
+      html += (over ? '<p class="muted small">' + esc(t('recollectOver')) + '</p>' : '<div class="btn-row tight"><button type="button" class="btn btn-sm btn-ghost" data-act="remindall">' + esc(t('selectAll')) + '</button><button type="button" class="btn btn-sm btn-ghost" data-act="remindnone">' + esc(t('selectNone')) + '</button></div>') + '<ul class="list">' + missing.map(function (u) {
         var on = picks.ids.indexOf(u.id) >= 0;
-        var one = St.cooldownStatus(S, { type: 'remind', loc: loc, caseKey: p.id, to: [u.id] });
-        var lastLog = (S.notifyLog || []).filter(function (e) { return e.type === 'remind' && e.loc === loc && e.caseKey === p.id && e.uid === u.id; }).sort(function (x, y) { return y.at - x.at; })[0];
+        var one = St.cooldownStatus(S, { type: kind, loc: loc, caseKey: p.id, to: [u.id] });
+        var lastLog = (S.notifyLog || []).filter(function (e) { return e.type === kind && e.loc === loc && e.caseKey === p.id && e.uid === u.id; }).sort(function (x, y) { return y.at - x.at; })[0];
         var allowed = la.all || (la.uids || []).indexOf(u.id) >= 0;
-        return '<li><label class="check"><input type="checkbox" data-act="remindpick" data-uid="' + u.id + '"' + (on ? ' checked' : '') + '> <span class="li-name">' + esc(u.name) + '</span></label>' +
+        return '<li>' + (over ? '<span class="li-name">' + esc(u.name) + '</span>' : '<label class="check"><input type="checkbox" data-act="remindpick" data-uid="' + u.id + '"' + (on ? ' checked' : '') + '> <span class="li-name">' + esc(u.name) + '</span></label>') +
           '<span class="tag ' + (stat[u.id] === 'late' ? 'tag-ng' : 'tag-draft') + '">' + esc(stat[u.id] === 'late' ? t('stLate') : t('notSubmitted')) + '</span>' +
-          (lastLog ? '<span class="muted small">' + esc(t('remindedAt', fmtDT(new Date(lastLog.at).toISOString()))) + (one.blocked.length ? '・' + esc(t('nextAt', fmtDT(new Date(one.nextAt).toISOString()))) : '') + '</span>' : '') +
+          (lastLog ? '<span class="muted small">' + esc(t('remindedAt', fmtDT(new Date(lastLog.at).toISOString()))) + (one.blocked.length && one.nextAt ? '・' + esc(t('nextAt', fmtDT(new Date(one.nextAt).toISOString()))) : '') + '</span>' : '') +
           (stat[u.id] === 'late' && canDo('periodUnit') && !la.all ? '<button type="button" class="btn btn-sm ' + (allowed ? 'btn-primary' : 'btn-ghost') + '" data-act="lateone" data-uid="' + u.id + '">' + esc(allowed ? t('lateAllowed') : t('lateAllow')) + '</button>' : '') + '</li>';
       }).join('') + '</ul>';
-      html += '<label class="lbl" for="remindtext">' + esc(t('remindMessage')) + '</label>' +
+      if (!over) html += '<label class="lbl" for="remindtext">' + esc(t('remindMessage')) + '</label>' +
         '<textarea id="remindtext" class="inp" rows="3" data-act="remindtext">' + esc(ui.adm.remindText) + '</textarea>' +
-        cooldownNote(cs) +
+        (rec && cs.blocked.length && !cs.send.length ? '<p class="cooldown small">' + esc(t('gmChaseWaiting')) + '</p>' : cooldownNote(cs)) +
         '<p class="muted small">' + esc(t('remindNote')) + '</p>' +
-        '<button type="button" class="btn btn-primary btn-block" data-act="remindsend"' + (cs.send.length ? '' : ' disabled') + '>' + esc(cs.send.length ? t('withStore', locName(loc), t('remindSend', cs.send.length)) : t('remindBlocked')) + '</button>';
+        '<button type="button" class="btn btn-primary btn-block" data-act="remindsend"' + (cs.send.length ? '' : ' disabled') + '>' + esc(cs.send.length ? t('withStore', locName(loc), t('remindSend', cs.send.length)) : t(rec ? 'recollectSentBtn' : 'remindBlocked')) + '</button>';
     }
     html += '</section>';
 
@@ -3301,9 +3306,11 @@
         var text = (A.remindText || '').trim();
         if (!text) { ui.toast = t('remindEmpty'); break; }
         // 保存側でクールタイムを判定して送る（二重タップ・別の端末からの再送も止まる）
-        var rr = St.send(S, { type: 'remind', loc: A.loc, caseKey: A.subPeriod.id, to: A.remindPick.ids.slice(), text: text, fromName: me.name }, { type: 'hMessage', loc: A.loc, actor: me.name, detail: t('ntype_remind') + ' ' + locName(A.loc) + ' ' + periodLabel(A.subPeriod) });
+        // 締切を過ぎていれば再回収として送り、受けた人が再回収の締切まで出せるようにする（最初の画面の「提出のお願いを送る」と同じ）
+        var rk = St.inRecollect(S, A.loc, A.subPeriod) ? 'recollect' : 'remind';
+        var rr = St.send(S, { type: rk, loc: A.loc, caseKey: A.subPeriod.id, to: A.remindPick.ids.slice(), text: text, fromName: me.name, until: rk === 'recollect' ? St.collectionOf(S, A.subPeriod).recollectDeadline : null }, { type: 'hMessage', loc: A.loc, actor: me.name, detail: t('ntype_' + rk) + ' ' + locName(A.loc) + ' ' + periodLabel(A.subPeriod) });
         S = rr.state;
-        ui.toast = rr.ok ? t('remindSentAt', rr.sent.length, fmtDT(new Date(St.now() + St.cooldownMs(S, 'remind')).toISOString())) + (rr.bot && rr.bot.submitted ? ' ' + t('botSubmitted', rr.bot.submitted) : '') : rr.stale ? t('staleBanner') : t('cooldownAll', fmtDT(new Date(rr.nextAt).toISOString()));
+        ui.toast = rr.ok ? (rk === 'recollect' ? t('recollectSentN', rr.sent.length) : t('remindSentAt', rr.sent.length, fmtDT(new Date(St.now() + St.cooldownMs(S, 'remind')).toISOString()))) + (rr.bot && rr.bot.submitted ? ' ' + t('botSubmitted', rr.bot.submitted) : '') : rr.stale ? t('staleBanner') : rr.nextAt ? t('cooldownAll', fmtDT(new Date(rr.nextAt).toISOString())) : t('gmChaseWaiting');
         break;
       }
       case 'broadcastsend': {

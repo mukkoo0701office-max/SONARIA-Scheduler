@@ -1049,6 +1049,12 @@
    * クールタイムの判定 → メッセージ・送信履歴を足す → テスト環境ならテスターが返す
    */
   function sendInto(latest, req, audit) {
+    // 再回収を受けた人は、再回収の締切まで提出できる（どの画面から送っても同じ）
+    if (req.type === 'recollect' && req.until) {
+      var key = req.loc + '|' + req.caseKey;
+      var la = latest.lateAllow[key] = latest.lateAllow[key] || { all: false, uids: [] };
+      la.recollect = { until: req.until, uids: uniq((la.recollect ? la.recollect.uids : []).concat(req.to || [])) };
+    }
     // force: GM が「もう一度募集する」を押したとき。間をあける決まり（クールタイム）より GM の判断を優先する
     var st = req.force ? { send: uniq(req.to || []), blocked: [], nextAt: null } : cooldownStatus(latest, req);
     if (!st.send.length) return { sent: [], blocked: st.blocked, nextAt: st.nextAt, bot: null };
@@ -1278,14 +1284,9 @@
     var n = 0;
     var bot = 0;
     targets.forEach(function (x) {
-      if (x.kind === 'recollect') {
-        var key = x.loc + '|' + x.period.id;
-        var la = latest.lateAllow[key] = latest.lateAllow[key] || { all: false, uids: [] };
-        la.recollect = { until: x.deadline, uids: uniq((la.recollect ? la.recollect.uids : []).concat(x.sendable)) };
-      }
       var text = x.kind === 'recollect' ? '【再回収】' + periodText(x.period) + 'のシフト希望がまだ提出されていません。' + fmtShort(x.deadline) + 'までに提出してください。'
         : periodText(x.period) + 'のシフト希望が未提出です。' + fmtShort(x.deadline) + 'までに提出してください。';
-      var r = sendInto(latest, { type: x.kind, loc: x.loc, caseKey: x.period.id, to: x.sendable, fromName: fromName, text: text }, null);
+      var r = sendInto(latest, { type: x.kind, loc: x.loc, caseKey: x.period.id, to: x.sendable, fromName: fromName, text: text, until: x.kind === 'recollect' ? x.deadline : null }, null);
       n += r.sent.length;
       if (r.bot) bot += r.bot.submitted;
     });

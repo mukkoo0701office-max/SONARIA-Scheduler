@@ -208,6 +208,36 @@ test('最初の画面の「希望の未提出」は、店舗の行・下のま�
   });
 });
 
+test('締切のあと「提出・連絡」から送るお願いは、最初の画面と同じ再回収になり、受けた人が提出できる', () => {
+  const v = boot('2026-12-27T10:00:00+09:00', 'ja', boot(NOW).mem);
+  const count = () => { const m = v.text().match(/未提出の人（(\d+)）/); return m ? Number(m[1]) : 0; };
+  v.press('pickstore', { 'data-v': 's3' });
+  v.press('tab', { 'data-v': 'subs' });
+  const before = count();
+  assert.ok(before > 0);
+  assert.match(v.text(), /再回収の締切：2026年12月28日\(月\) 翌1:00まで/);
+  const ta = v.root.innerHTML.match(/<textarea id="remindtext"[^>]*>([^<]*)</)[1];
+  assert.ok(!/12月26日/.test(ta), '過ぎた期限を伝えている: ' + ta);
+  assert.match(ta, /12月28日\(月\) 翌1:00まで/);
+  v.press('remindsend');
+  const s = v.Store.load();
+  const log = s.notifyLog.filter((e) => e.loc === 's3' && e.caseKey === 'week:2027-01-04');
+  assert.ok(log.some((e) => e.type === 'recollect') && !log.some((e) => e.type === 'remind'));
+  assert.ok(count() < before, '送っても未提出が減らない');
+  // 最初の画面の人数も同じだけ減る
+  const left = count();
+  v.press('tab', { 'data-v': 'tasks' });
+  const row = nearRows(v.root.innerHTML, 'nearstore').find((r) => r.id === 's3');
+  assert.equal(Number((row.html.match(/希望の未提出 (\d+)名/) || [0, 0])[1]), left);
+  // 再回収の締切も過ぎたら、過ぎた期限のお願いは出さない
+  const w = boot('2026-12-29T10:00:00+09:00', 'ja', boot(NOW).mem);
+  w.press('pickstore', { 'data-v': 's3' });
+  w.press('tab', { 'data-v': 'subs' });
+  w.press('subperiod', { 'data-v': -1 });
+  assert.match(w.text(), /再回収の締切も過ぎました/);
+  assert.ok(!/remindtext|remindsend/.test(w.root.innerHTML));
+});
+
 test('公開する前の勤務は、説明のとおりスタッフの「今月のシフト」に「未確定」と出る', () => {
   const v = boot(NOW);
   assert.match(v.text(), /公開するまで、スタッフの画面には「未確定」と出ます/);
