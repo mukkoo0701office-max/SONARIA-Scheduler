@@ -30,7 +30,7 @@ const NOW = '2026-12-26T06:00:00+09:00';
 const num = (x) => Number(x.replace(/,/g, ''));
 // 店舗の行（店名 → 時間）。「5%・15.75時間」か「埋まった」
 function storeRows(html) {
-  return [...html.matchAll(/data-act="allopen" data-v="(\w+)">([\s\S]*?)<\/button>/g)].map((m) => {
+  return [...html.matchAll(/class="frow" data-act="allopen" data-v="(\w+)">([\s\S]*?)<\/button>/g)].map((m) => {
     const g = m[2].match(/fs-gap tnum">([^<]+)</);
     return { id: m[1], label: g && g[1], hours: g ? num(g[1].match(/・([\d,.]+)時間/)[1]) : 0 };
   });
@@ -116,23 +116,119 @@ test('店舗の画面: 入れられる人がもういないときは、押して
   });
 });
 
+// 最初の画面の「直近の空き」の表。店舗 → [今日, 3日, 7日] の時間（埋まっていれば 0）
+function nearRows(html, act) {
+  return [...html.matchAll(new RegExp('class="near-row[^"]*" data-act="' + act + '" data-v="(\\w+)">([\\s\\S]*?)</button>', 'g'))].map((m) => ({
+    id: m[1], h: [...m[2].matchAll(/near-cell[\s\S]*?<small>([^<]+)<\/small>/g)].map((x) => (/時間/.test(x[1]) ? num(x[1].replace('時間', '')) : 0)), html: m[2]
+  }));
+}
+
+test('GM の最初の画面: 店舗ごとの今日・3日・7日の空きと残りの仕事が、急ぐ順に並ぶ。数は shortOf と同じ', () => {
+  const v = boot(NOW);
+  const s = v.Store.load();
+  const rows = nearRows(v.root.innerHTML, 'allopen');
+  assert.equal(rows.length, 5);
+  rows.forEach((r) => [1, 3, 7].forEach((n, i) => {
+    const dates = Array.from({ length: n }, (_, k) => v.E.addDays('2026-12-26', k));
+    assert.equal(r.h[i], v.Store.shortOf(s, r.id, dates).short / 4, r.id + ' ' + n + '日');
+  }));
+  rows.slice(1).forEach((r, i) => assert.ok(rows[i].h[0] >= r.h[0], '今日の空きが多い順になっていない'));
+  rows.forEach((r) => assert.match(r.html, /残り：|残りの仕事はありません/));
+  // 空きの一覧を足すと、その期間の数字に合う
+  [1, 3, 7].forEach((n, i) => {
+    v.press('neardays', { 'data-v': n });
+    const sum = [...v.root.innerHTML.matchAll(/data-act="neargap"[^>]*data-f="(\d+)" data-t="(\d+)">[\s\S]*?gap-n">(\d+)人/g)].reduce((a, m) => a + (m[2] - m[1]) / 60 * m[3], 0);
+    assert.equal(sum, rows.reduce((a, r) => a + r.h[i], 0), n + '日');
+  });
+  // 空きを押すと、その店・その日の、入れる人の一覧が開く
+  const g = v.root.innerHTML.match(/data-act="neargap" data-loc="(\w+)" data-d="([\d-]+)" data-f="(\d+)" data-t="(\d+)"/);
+  v.press('neargap', { 'data-loc': g[1], 'data-d': g[2], 'data-f': g[3], 'data-t': g[4] });
+  assert.match(v.root.innerHTML, /id="cand"/);
+});
+
+test('ヘルプの募集・再募集は GM が押すだけで進む。空きが減り、すぐもう一度送れる', () => {
+  const v = boot(NOW);
+  const total = () => nearRows(v.root.innerHTML, 'allopen').reduce((a, r) => a + r.h[2], 0);
+  const before = total();
+  assert.ok(before > 0);
+  v.press('nearask', { 'data-v': 7 });
+  assert.ok(total() < before, '募集しても減らない');
+  assert.match(v.text(), /ほかの店の\d+名に知らせ/);
+  if (total()) {
+    const sent = v.Store.load().notifyLog.filter((e) => e.type === 'help').length;
+    v.press('nearask', { 'data-v': 7 });
+    assert.ok(v.Store.load().notifyLog.filter((e) => e.type === 'help').length > sent, '間をあける決まりに止められた');
+  }
+  assert.ok(!/許可|承認待ち|対応待ち/.test(v.text()));
+  // 埋めた分は、同じ画面からまとめて公開できる
+  const soon = (st) => v.Store.load().assignments.filter((a) => a.status === st && a.date >= '2026-12-26' && a.date <= '2027-01-01').length;
+  const drafts = soon('draft');
+  assert.ok(drafts > 0);
+  v.press('nearpublish');
+  assert.equal(soon('draft'), 0);
+  assert.ok(!v.root.innerHTML.includes('data-act="nearpublish"'));
+});
+
+test('今日の空きは、いまの時刻から先だけを数える', () => {
+  const at = (iso) => { const v = boot(iso); return { v, s: v.Store.load() }; };
+  const { v, s } = at('2026-12-26T18:05:00+09:00');
+  const x = v.Store.shortOf(s, 's11', ['2026-12-26'], []);
+  // 誰もいなければ、18:15〜24:00 の必要な人数がそのまま空き
+  const need = v.E.coverage(v.Store.requirementsFor(s, 's11', '2026-12-26'), [], '2026-12-26').filter((q) => q.from >= 1095).reduce((a, q) => a + q.need, 0);
+  assert.equal(x.short, need);
+  assert.ok(x.days[0].gaps.every((g) => g.from >= 1095));
+});
+
+test('上の「シフト」を押すと店舗の一覧が開き、押した店舗のシフトへ進む。もう一度押すと閉じる', () => {
+  const v = boot(NOW);
+  assert.ok(!v.root.innerHTML.includes('store-menu'));
+  v.press('shiftmenu');
+  assert.equal(nearRows(v.root.innerHTML, 'pickstore').length, 5);
+  v.press('shiftmenu');
+  assert.ok(!v.root.innerHTML.includes('store-menu'));
+  v.press('shiftmenu');
+  v.press('pickstore', { 'data-v': 's15' });
+  assert.ok(!v.root.innerHTML.includes('store-menu'));
+  assert.match(v.text(), /東口店のシフト/);
+});
+
+test('日のシフト: 目盛りは1時間ごと。名前と時間が、棒の外に省かず出る（スタッフ・店長とも）', () => {
+  const staff = boot(NOW, 'ja', { 'sonaria-scheduler:session': JSON.stringify({ lang: 'ja', userId: 'c001' }) });
+  staff.press('etab', { 'data-v': 'store' });
+  staff.press('smode', { 'data-v': 'day' });
+  const gm = boot(NOW);
+  gm.press('open', { 'data-loc': 's11', 'data-d': '2026-12-26' });
+  [staff, gm].forEach((v) => {
+    const h = v.root.innerHTML.match(/tl-hours[^>]*>([\s\S]*?)<\/div>/)[1];
+    assert.equal([...h.matchAll(/>(\d+)</g)].map((m) => m[1]).join(), Array.from({ length: 24 }, (_, i) => i).join());
+    const who = [...v.root.innerHTML.matchAll(/tl-who"><strong>([^<]+)<\/strong><span class="tnum">([^<]+)</g)];
+    assert.ok(who.length > 5);
+    who.forEach((m) => assert.match(m[2], /^\d{2}:\d{2}〜(翌)?\d{2}:\d{2}$/));
+  });
+});
+
 test('どの画面も、日英・店長・担当者・スタッフで壊れずに描ける。外した店舗の名前が出ない', () => {
-  const gone = /中央店|本町|駅前通り|川沿い|港町|緑町|桜通り|東町|Honmachi|Riverside|Harbor|Midori|Sakura|Station Street|10店|undefined|NaN|\[object/;
+  const gone = /キッチン|ホール|エリアマネ|\bAM\b|Kitchen|中央店|本町|駅前通り|川沿い|港町|緑町|桜通り|東町|Honmachi|Riverside|Harbor|Midori|Sakura|Station Street|10店|undefined|NaN|\[object/;
   ['ja', 'en'].forEach((lang) => {
     const v = boot(NOW, lang);
     const look = (name) => { const m = v.text().match(gone); assert.ok(!m, lang + ' ' + name + ': ' + (m && m[0])); };
     look('組む前');
     v.press('allrun'); look('組んだ後');
-    ['tasks', 'make', 'shifts', 'subs', 'help', 'overview', 'stores', 'tpl', 'staff', 'roles', 'collect', 'stamps', 'notify', 'testdata', 'metrics', 'hist'].forEach((tab) => { v.press('tab', { 'data-v': tab }); look(tab); });
+    ['tasks', 'make', 'shifts', 'subs', 'help', 'gmset', 'overview', 'stores', 'tpl', 'staff', 'collect', 'stamps', 'notify', 'testdata', 'metrics', 'hist'].forEach((tab) => { v.press('tab', { 'data-v': tab }); look(tab); });
     v.press('tab', { 'data-v': 'shifts' });
     ['month', 'week', 'day'].forEach((w) => { v.press('view', { 'data-v': w }); look(w); });
-    // 店舗を月ごとに変えても、行に期間を出して描ける
-    v.press('allopen', { 'data-v': 's11' });
+    // 希望を集める単位を、GM の個人設定で月ごとに変える
+    v.press('tab', { 'data-v': 'gmset' });
     v.press('unit', { 'data-v': 'month' }); v.press('unitapply'); look('月ごと');
+    assert.ok(v.Store.load().locations.every((l) => l.wishUnit === 'month'), '全店舗に効いていない');
+    v.press('allopen', { 'data-v': 's11' });
     v.press('mkauto'); look('月ごとで組む');
-    v.press('tab', { 'data-v': 'tasks' }); look('期間が混ざる');
+    v.press('tab', { 'data-v': 'tasks' }); look('月ごとの最初の画面');
   });
-  ['a_am1', 'c011'].forEach((id) => { const v = boot(NOW, 'ja', { 'sonaria-scheduler:session': JSON.stringify({ lang: 'ja', userId: id }) }); assert.ok(!gone.test(v.text()), id); });
+  ['c011'].forEach((id) => { const v = boot(NOW, 'ja', { 'sonaria-scheduler:session': JSON.stringify({ lang: 'ja', userId: id }) }); assert.ok(!gone.test(v.text()), id); });
+  // 前に AM で入っていた人は、入口の画面から始める
+  const am = boot(NOW, 'ja', { 'sonaria-scheduler:session': JSON.stringify({ lang: 'ja', userId: 'a_am1' }) });
+  assert.match(am.text(), /店長（GM）として試す/);
   // 前に試した人の番号が無くなっていても、入口の画面から始められる
   const v = boot(NOW, 'ja', { 'sonaria-scheduler:session': JSON.stringify({ lang: 'ja', userId: 'c185' }), 'sonaria-scheduler:v6': '{"version":6}' });
   assert.match(v.text(), /店長（GM）として試す/);

@@ -38,7 +38,7 @@
       tplTarget: null, tplDay: 1, tplDraft: null, tplApply: {}, stampsDraft: null,
       makePeriod: null, makeLoc: null, unitDraft: null, mkClear: false, ovDraft: null, open: null, secondResult: null,
       staffDraft: {}, staffLoc: null, subLoc: null, subPeriod: null, remindPick: null, remindText: null, remindKey: null,
-      showWish: prefGet().showWish !== false, helpDraft: null
+      showWish: prefGet().showWish !== false, helpDraft: null, shiftOpen: false, nearDays: null, nearResult: null, dayResult: null
     };
   }
   resetEmp();
@@ -95,7 +95,8 @@
   function permDis(perm) { return canDo(perm) ? '' : ' disabled title="' + esc(t('noPerm')) + '"'; }
   function stampShort(s) { return s.short[I.lang] || s.short.ja; }
   function userById(id) { return S.users.filter(function (u) { return u.id === id; })[0]; }
-  function currentUser() { return ui.userId ? userById(ui.userId) : null; }
+  // 無効にした人（いまは AM）で前に入っていたら、入口の画面からやり直す
+  function currentUser() { var u = ui.userId ? userById(ui.userId) : null; return u && u.active !== false ? u : null; }
   function timeOptions(selected, min, max) {
     var step = S.settings.step || 30;
     var out = '';
@@ -226,7 +227,7 @@
 
   // ---------- ログイン（テスト用） ----------
   function loginView() {
-    var admins = S.users.filter(function (u) { return u.role !== 'employee'; });
+    var admins = S.users.filter(function (u) { return u.role !== 'employee' && u.active !== false; });
     var testers = S.users.filter(function (u) { return u.role === 'employee'; });
     function opt(u) {
       var role = u.role === 'employee' ? t('crew') + '・' + locName(u.homeLocationId) : St.roleName(S, u.title || 'AM');
@@ -738,7 +739,7 @@
       (hp === 'limited' ? '<div class="range-row"><span class="lbl-inline">' + esc(t('helpMaxLabel')) + '</span>' + sel('', 'data-act="hmax" aria-label="' + esc(t('helpMaxLabel')) + '"', [1, 2, 3, 4, 6, 8].map(function (n) { return '<option value="' + n + '"' + (n === (prof.helpMax || 2) ? ' selected' : '') + '>' + esc(t('timesPerMonth', n)) + '</option>'; }).join('')) + '</div>' : '') +
       '</section>';
 
-    // 固定シフトの希望（申請 → AM・GM が承認すると、シフト作成で先に入る）
+    // 固定シフトの希望（申請 → GM が承認すると、シフト作成で先に入る）
     var myPats = (S.fixedPatterns || []).filter(function (x) { return x.userId === me.id; });
     var fq = prof.fixedRequest;
     var fd = ui.emp.fixedDraft || (ui.emp.fixedDraft = fq && fq.status === 'pending' ? { days: fq.days.slice(), from: fq.from, to: fq.to, note: fq.note || '' } : { days: [], from: 540, to: 840, note: '' });
@@ -848,14 +849,24 @@
   function dayBars(list, d, highlight) {
     var rows = list.filter(function (a) { return E.onDayAxis(a, d); }).sort(function (a, b) { return E.onDayAxis(a, d).from - E.onDayAxis(b, d).from; });
     if (!rows.length) return '<p class="muted">' + esc(t('noAssignments')) + '</p>';
-    var hours = '';
-    for (var hh = 0; hh <= 24; hh += 3) hours += '<span style="left:' + (hh / 24 * 100) + '%">' + hh + '</span>';
-    return '<div class="scroll-x"><div class="tl"><div class="tl-hours" aria-hidden="true">' + hours + '</div>' + rows.map(function (a) {
-      var ax = E.onDayAxis(a, d);
-      var u = userById(a.userId);
-      return '<div class="tl-row"><span class="tl-bar' + (a.status === 'draft' ? ' draft' : '') + (a.userId === highlight ? ' me' : '') + '" style="left:' + (ax.from / DAY * 100) + '%;width:' + ((ax.to - ax.from) / DAY * 100) + '%">' +
-        esc(u.name + ' ' + rangeText(a.from, a.to)) + '</span></div>';
-    }).join('') + '</div></div>';
+    return '<div class="scroll-x tl-box"><div class="tl">' + hourScale() + rows.map(function (a) { return tlRow(a, d, a.userId === highlight ? ' me' : ''); }).join('') + '</div></div>';
+  }
+  // 1時間ごとの目盛り（0〜23）。スマホでも24時間が横に動かさず入る幅に割る
+  function hourScale() {
+    var out = '';
+    for (var hh = 0; hh < 24; hh++) out += '<span' + (hh % 6 ? '' : ' class="h6"') + '>' + hh + '</span>';
+    return '<div class="tl-hours" aria-hidden="true">' + out + '</div>';
+  }
+  // 1人ぶん: 名前と時間は棒の上の行に書く（棒が短くても欠けない）
+  function tlRow(a, d, cls) {
+    var ax = E.onDayAxis(a, d);
+    var brk = (a.breaks || []).map(function (b) {
+      var bx = E.onDayAxis({ date: a.date, from: b.from, to: b.to }, d);
+      if (!bx) return '';
+      return '<span class="tl-break" style="left:' + ((bx.from - ax.from) / (ax.to - ax.from) * 100) + '%;width:' + ((bx.to - bx.from) / (ax.to - ax.from) * 100) + '%"></span>';
+    }).join('');
+    return '<div class="tl-row"><p class="tl-who"><strong>' + esc(userById(a.userId).name) + '</strong><span class="tnum">' + esc(rangeText(a.from, a.to)) + '</span></p>' +
+      '<div class="tl-track" aria-hidden="true"><span class="tl-bar' + (a.status === 'draft' ? ' draft' : '') + (cls || '') + '" style="left:' + (ax.from / DAY * 100) + '%;width:' + ((ax.to - ax.from) / DAY * 100) + '%">' + brk + '</span></div></div>';
   }
 
   /*
@@ -956,7 +967,7 @@
     var locs = myLocations(me);
     // 選んでいた店舗が無くなっていたら（店舗を減らしたあとなど）、最初の店舗にする
     if (locs.length && !locs.some(function (l) { return l.id === ui.adm.loc; })) ui.adm.loc = locs[0].id;
-    if (!locs.length) return '<section class="card"><p class="muted">' + esc(t('noStores')) + '</p></section>'; // 担当の店舗がすべて無効になった AM
+    if (!locs.length) return '<section class="card"><p class="muted">' + esc(t('noStores')) + '</p></section>'; // 担当の店舗がすべて無効になったとき
     if (!ui.adm.date) ui.adm.date = S.today;
     var html = adminNav(me, locs);
     var sl = scopedLoc();
@@ -975,6 +986,7 @@
     else if (ui.adm.tab === 'testdata') html += testDataView();
     else if (ui.adm.tab === 'metrics') html += metricsView(locs);
     else if (ui.adm.tab === 'collect') html += collectSettings();
+    else if (ui.adm.tab === 'gmset') html += gmSettings(me);
     else if (ui.adm.tab === 'subs') html += submissions(me);
     else html += history();
     return html + '</div>';
@@ -994,10 +1006,10 @@
     if (canDo('templates')) st.push({ id: 'tpl', icon: 'tpl', label: t('tabTemplates') });
     if (st.length) groups.push({ label: t('grpStores'), items: st });
     var people = [{ id: 'staff', icon: 'staff', label: t('tabStaff') }];
-    if (me.role === 'corp') people.push({ id: 'roles', icon: 'roles', label: t('tabRoles') });
+    if (me.role === 'corp' && St.USE_AM) people.push({ id: 'roles', icon: 'roles', label: t('tabRoles') });
     groups.push({ label: t('grpPeople'), items: people });
     if (me.role === 'corp') {
-      var set = [{ id: 'collect', icon: 'send', label: t('tabCollect') }, { id: 'stamps', icon: 'stamps', label: t('tabStamps') }, { id: 'notify', icon: 'notify', label: t('tabNotify') }];
+      var set = [{ id: 'gmset', icon: 'settings', label: t('tabGmSet') }, { id: 'collect', icon: 'send', label: t('tabCollect') }, { id: 'stamps', icon: 'stamps', label: t('tabStamps') }, { id: 'notify', icon: 'notify', label: t('tabNotify') }];
       if (St.isTestEnv()) set.push({ id: 'testdata', icon: 'testdata', label: t('tabTestData') });
       groups.push({ label: t('grpSettings'), items: set });
     }
@@ -1022,12 +1034,18 @@
     if (A.tab === 'tpl' && A.tplTarget && A.tplTarget !== 'hq') return A.tplTarget;
     return null;
   }
+  // どの画面でも、上の帯で直近の空きが目に入るようにする（「空き 今日2・3日9・7日21時間」）
+  function nearLine(get) {
+    var any = St.NEAR.some(function (n) { return get(n).short || get(n).unmade; });
+    if (!any) return '<span class="near-line is-ok">' + esc(t('nearLineOk')) + '</span>';
+    return '<span class="near-line">' + esc(t('nearLine')) + St.NEAR.map(function (n) { var x = get(n); return ' <span class="' + (x.short || x.unmade ? 'nl-gap' : '') + '">' + esc(t('nearCol', n)) + ' <b class="tnum">' + esc(x.unmade ? t('nearUnmade') : fmtQ(x.short) + t('hoursUnit')) + '</b></span>'; }).join('') + '</span>';
+  }
   // メニューの下の帯: いま触っている店舗（色・店名・切り替え）か、全店舗の画面か
   function ctxBar(me, locs) {
     var loc = scopedLoc();
     if (!loc) {
       return '<div class="ctx-bar ctx-all">' + icon('overview') + '<span class="ctx-main"><span class="ctx-label">' + esc(t('ctxViewing')) + '</span><strong>' +
-        esc(me.role === 'corp' ? t('ctxAllStores', locs.length) : t('ctxMyStores', locs.length)) + '</strong></span></div>';
+        esc(me.role === 'corp' ? t('ctxAllStores', locs.length) : t('ctxMyStores', locs.length)) + '</strong>' + (ui.adm.tab === 'tasks' ? '' : nearLine(function (n) { return nearSum(locs, n); })) + '</span></div>';
     }
     var sel = locs.length === 1 ? '' : (function () {
       var groupsB = {};
@@ -1036,7 +1054,7 @@
         return '<optgroup label="' + esc(b) + '">' + groupsB[b].map(function (l) { return '<option value="' + l.id + '"' + (l.id === loc ? ' selected' : '') + '>' + esc(locName(l.id)) + '</option>'; }).join('') + '</optgroup>';
       }).join('') + '</select></label>';
     })();
-    return '<div class="ctx-bar" style="--store:' + storeColor(loc) + '"><span class="store-dot" aria-hidden="true"></span><span class="ctx-main"><span class="ctx-label">' + esc(t('ctxEditing')) + '</span><strong class="ctx-name">' + esc(locName(loc)) + '</strong></span>' + sel + '</div>';
+    return '<div class="ctx-bar" style="--store:' + storeColor(loc) + '"><span class="store-dot" aria-hidden="true"></span><span class="ctx-main"><span class="ctx-label">' + esc(t('ctxEditing')) + '</span><strong class="ctx-name">' + esc(locName(loc)) + '</strong>' + nearLine(function (n) { return nearOf(loc)[n]; }) + '</span>' + sel + '</div>';
   }
   function adminNav(me, locs) {
     var tab = ui.adm.tab;
@@ -1048,7 +1066,7 @@
     groups.forEach(function (g) { g.items.forEach(function (x) { if (x.id === tab) curMore = x; }); });
     var items = [
       { id: 'tasks', icon: 'tasks', label: t('tabTasks'), badge: tasksFor(me).length },
-      { id: 'make', icon: 'shift', label: t('navShift'), on: tab === 'make' || tab === 'shifts' },
+      { id: 'make', icon: 'shift', label: t('navShift'), act: 'shiftmenu', on: tab === 'make' || tab === 'shifts' || !!ui.adm.shiftOpen, expanded: !!ui.adm.shiftOpen },
       { id: 'subs', icon: 'send', label: t('navSubs') },
       // ヘルプ（二次募集の状況）は GM だけ。AM からの要請はなくした
       me.role === 'corp' ? { id: 'help', icon: 'help', label: t('tabHelp'), badge: (S.helpRequests || []).filter(helpOpen).length } : null,
@@ -1063,10 +1081,129 @@
         }).join('');
       }).join('') + '</div>';
     }
+    if (ui.adm.shiftOpen) html += shiftMenu(locs);
     html += ctxBar(me, locs) + '</div>';
     // シフトは「作成」と「表」を切り替える
     if (tab === 'make' || tab === 'shifts') html += '<div class="seg seg-2 sub-seg">' + chip(tab === 'make', 'tab', 'make', icon('tasks') + esc(t('tabMake'))) + chip(tab === 'shifts', 'tab', 'shifts', icon('shift') + esc(t('tabShifts'))) + '</div>';
     return html;
+  }
+
+  /*
+   * 上のメニューの「シフト」を押すと開く、店舗の一覧（型の名前: アコーディオン）。押した店舗のシフトへ進む
+   * 行の作りは最初の画面と同じ（今日・3日・7日の空き）なので、どの店を先に開くかがここでも分かる
+   */
+  function shiftMenu(locs) {
+    return '<div class="more-menu store-menu"><div class="near-head"><span class="near-name muted small">' + esc(t('nearPick')) + '</span>' + St.NEAR.map(function (n) { return '<span class="near-h">' + esc(t('nearCol', n)) + '</span>'; }).join('') + '</div>' +
+      byUrgency(locs).map(function (l) {
+        return '<button type="button" class="near-row' + (scopedLoc() === l.id ? ' on' : '') + '" data-act="pickstore" data-v="' + l.id + '">' + nearCells(l.id, locName(l.id), storeColor(l.id)) + '</button>';
+      }).join('') + '</div>';
+  }
+
+  // ---------- 直近の空き（今日・3日・7日） ----------
+  var nearCache = { key: null, by: {} };
+  function nearOf(loc) {
+    var key = S.rev + '|' + Math.floor(St.now() / 60000);
+    if (nearCache.key !== key) nearCache = { key: key, by: {} };
+    return nearCache.by[loc] || (nearCache.by[loc] = St.nearTerm(S, loc));
+  }
+  function nearSum(locs, n) {
+    var x = sumShort(locs.map(function (l) { return nearOf(l.id)[n]; }));
+    x.unmade = locs.reduce(function (m, l) { return Math.max(m, nearOf(l.id)[n].unmade); }, 0);
+    return x;
+  }
+  // 急ぐ順: 今日の空きが多い店 → 3日 → 7日
+  function byUrgency(locs) {
+    function v(l, n) { var x = nearOf(l.id)[n]; return x.short + x.unmade * 1000; }
+    return locs.slice().sort(function (a, b) { return v(b, 1) - v(a, 1) || v(b, 3) - v(a, 3) || v(b, 7) - v(a, 7); });
+  }
+  function urgency(loc) {
+    var x = nearOf(loc);
+    var open = function (n) { return x[n].short || x[n].unmade; };
+    return open(1) ? 'today' : open(3) ? 'soon' : open(7) ? 'week' : 'none';
+  }
+  // 1マス: 上に何%、下に何時間ぶん。色が濃いほど空いている（型の名前: ヒートマップ）
+  function nearCell(x, n) {
+    var pct0 = x.need ? x.short / x.need * 100 : 0;
+    var lv = x.unmade ? 'lv3' : !x.short ? 'lv0' : pct0 < 5 ? 'lv1' : pct0 < 12 ? 'lv2' : 'lv3';
+    var body = x.unmade ? '<b>' + esc(t('nearUnmade')) + '</b><small>' + esc(t('nearDays', x.unmade)) + '</small>' :
+      !x.short ? '<b>' + icon('check') + '</b><small>' + esc(t('nearFull')) + '</small>' :
+        '<b>' + esc(pctText(x)) + '</b><small>' + esc(t('nearHours', fmtQ(x.short))) + '</small>';
+    return '<span class="near-cell ' + lv + '"><span class="sr-only">' + esc(t('nearCol', n)) + ' </span>' + body + '</span>';
+  }
+  function nearCells(loc, name, color, sub) {
+    var x = nearOf(loc);
+    return '<span class="near-name"><span class="store-dot" style="--store:' + color + '" aria-hidden="true"></span><span>' + esc(name) + '</span></span>' +
+      St.NEAR.map(function (n) { return nearCell(x[n], n); }).join('') + (sub ? '<span class="near-sub">' + sub + '</span>' : '');
+  }
+  // 店舗に残っている仕事を1行で（最初の画面の店舗の行）
+  function todoLine(me, loc, tasks) {
+    var p = St.openPeriod(S, loc);
+    var missing = S.users.filter(function (u) { if (u.role !== 'employee' || u.homeLocationId !== loc) return false; var x = St.submissionFor(S, u.id, p); return !(x && x.submittedAt); }).length;
+    var parts = tasks.filter(function (k) { return k.v === loc && k.short; }).map(function (k) { return k.short; });
+    if (missing) parts.push(t('kMissing', missing));
+    var u = urgency(loc);
+    return '<span class="urg urg-' + u + '">' + esc(t('urg_' + u)) + '</span><span class="near-todo">' + esc(parts.length ? t('nearTodo', parts.join(t('listSep'))) : t('nearTodoNone')) + '</span>';
+  }
+  function nearDrafts() {
+    var end = E.addDays(S.today, 6);
+    var on = St.activeLocations(S).map(function (l) { return l.id; });
+    return S.assignments.filter(function (a) { return a.status === 'draft' && a.date >= S.today && a.date <= end && on.indexOf(a.locationId) >= 0; });
+  }
+  // 見ている期間（今日・3日・7日）。選ぶまでは、空きのあるいちばん近い期間を出す
+  function nearN(locs) {
+    if (ui.adm.nearDays) return ui.adm.nearDays;
+    return St.NEAR.filter(function (n) { return nearSum(locs, n).short; })[0] || 7;
+  }
+  function dayWord(d) { return d === S.today ? t('todayWord') : d === E.addDays(S.today, 1) ? t('tomorrowWord') : fmtDate(d); }
+  // もう募集を出している空きか（同じ店・同じ日・重なる時間で、募集中の要請がある）
+  function askedGap(loc, g) {
+    return (S.helpRequests || []).some(function (q) { return q.fromLoc === loc && q.date === g.date && q.from < g.to && g.from < q.to && helpRecruiting(q); });
+  }
+  // 最初の画面のいちばん上: 店舗ごとの緊急度・残りの仕事と、空いている時間の一覧
+  function nearCard(me) {
+    var locs = byUrgency(St.activeLocations(S));
+    var n = nearN(locs);
+    var tasks = tasksFor(me);
+    var html = '<section class="card near-card" id="near"><h1 class="h1">' + esc(t('nearTitle')) + '</h1>' +
+      '<div class="near-head"><span class="near-name muted small">' + esc(t('nearOrder')) + '</span>' + St.NEAR.map(function (k) {
+        return '<button type="button" class="near-h' + (k === n ? ' on' : '') + '" aria-pressed="' + (k === n) + '" data-act="neardays" data-v="' + k + '">' + esc(t('nearCol', k)) + '</button>';
+      }).join('') + '</div>' +
+      '<div class="near-row near-total"><span class="near-name"><span>' + esc(t('nearAll')) + '</span></span>' + St.NEAR.map(function (k) { return nearCell(nearSum(locs, k), k); }).join('') + '</div>' +
+      '<ul class="near-list">' + locs.map(function (l) {
+        return '<li><button type="button" class="near-row" data-act="allopen" data-v="' + l.id + '">' + nearCells(l.id, locName(l.id), storeColor(l.id), todoLine(me, l.id, tasks)) + '</button></li>';
+      }).join('') + '</ul>';
+    // 選んだ期間の空き。押すと、その時間に入れる人の一覧へ
+    var gaps = [];
+    locs.forEach(function (l) { nearOf(l.id)[n].gaps.forEach(function (g) { gaps.push({ loc: l.id, g: g }); }); });
+    gaps.sort(function (a, b) { return a.g.date.localeCompare(b.g.date) || a.g.from - b.g.from; });
+    var row = function (x) {
+      return '<li><button type="button" class="gap-row" data-act="neargap" data-loc="' + x.loc + '" data-d="' + x.g.date + '" data-f="' + x.g.from + '" data-t="' + x.g.to + '"><span class="gap-when tnum"><strong>' + esc(dayWord(x.g.date)) + '</strong> ' + esc(rangeText(x.g.from, x.g.to)) + '</span>' +
+        '<span class="gap-store"><span class="store-dot" style="--store:' + storeColor(x.loc) + '" aria-hidden="true"></span>' + esc(locName(x.loc)) + '</span><span class="gap-n">' + esc(t('gapPeople', x.g.count)) + '</span>' + icon('chevron', 'frow-go') + '</button></li>';
+    };
+    html += '<h2 class="h3">' + esc(t('nearGapsTitle', t('nearColLong', n), gaps.length)) + '</h2>';
+    if (ui.adm.nearResult) html += '<p class="result-line">' + esc(ui.adm.nearResult) + '</p>';
+    // 埋めたあとの未公開（7日ぶん）。来週分は店舗の画面で公開するので、直近の分はここから公開できるようにする
+    var drafts = nearDrafts().length;
+    var pub = drafts ? '<button type="button" class="btn btn-block' + (gaps.length ? '' : ' btn-primary') + '" data-act="nearpublish">' + esc(t('nearPublish', drafts)) + '</button>' : '';
+    if (!gaps.length) return html + '<p class="ok-line">' + esc(t('nearNoGaps', t('nearColLong', n))) + '</p>' + pub + '</section>';
+    html += '<ul class="gap-list">' + gaps.slice(0, 4).map(row).join('') + '</ul>' +
+      (gaps.length > 4 ? '<details data-keep="neargaps"' + (keepOpen('neargaps') ? ' open' : '') + '><summary>' + esc(t('nearMore', gaps.length - 4)) + '</summary><ul class="gap-list">' + gaps.slice(4).map(row).join('') + '</ul></details>' : '');
+    var again = gaps.every(function (x) { return askedGap(x.loc, x.g); });
+    return html + '<button type="button" class="btn btn-primary btn-block" data-act="nearask" data-v="' + n + '">' + esc(t(again ? 'nearAskAgain' : 'nearAsk', t('nearColLong', n), fmtQ(nearSum(locs, n).short))) + '</button>' + pub + '</section>';
+  }
+
+  // ---------- GM の個人設定（めったに変えないもの） ----------
+  function gmSettings(me) {
+    var locs = St.activeLocations(S);
+    var cur = locs.every(function (l) { return l.wishUnit === locs[0].wishUnit; }) ? locs[0].wishUnit : null; // 以前のデータで店舗ごとに違うときは、どれも選ばれていない形で出す
+    var unit = ui.adm.unitDraft || cur;
+    var dirty = unit !== cur;
+    return '<section class="card"><h1 class="h1">' + icon('settings') + ' ' + esc(t('tabGmSet')) + '</h1><p class="muted">' + esc(me.name) + '</p>' +
+      '<h2 class="h2">' + esc(t('mkSetting')) + '</h2><p class="muted small">' + esc(t('gmUnitHelp', locs.length)) + '</p>' +
+      '<div class="seg seg-sm">' + ['week', '2week', 'month'].map(function (u) { return chip(unit === u, 'unit', u, esc(unitLabel(u))); }).join('') + '</div>' +
+      '<p class="muted small">' + esc(t('mkSettingHelp')) + '</p>' +
+      '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="unitapply"' + (dirty ? '' : ' disabled') + '>' + esc(t('apply')) + '</button>' +
+      (dirty ? '<button type="button" class="btn btn-ghost" data-act="unitrevert">' + esc(t('tplRevert')) + '</button>' : '') + '</div></section>';
   }
 
   function locAssign(locId) { return S.assignments.filter(function (a) { return a.locationId === locId; }); }
@@ -1182,12 +1319,12 @@
     var req = St.requirementsFor(S, loc, d);
     var all = locAssign(loc);
     var slots = E.coverage(req, all, d);
-    var gaps = E.shortages(req, all, d);
+    var gaps = St.shortOf(S, loc, [d]).days[0].gaps; // 今日は、もう過ぎた時間を出さない
     var overs = E.overages(req, all, d);
     var dayList = all.filter(function (a) { return E.onDayAxis(a, d); })
       .sort(function (a, b) { return (a.date === d ? 1 : 0) - (b.date === d ? 1 : 0) || a.from - b.from; });
 
-    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, [d])) + timeline(slots, dayList, d, loc) +
+    var html = '<section class="card">' + fillMade(St.shortOf(S, loc, [d])) + (d === S.today ? '<p class="muted small">' + esc(t('todayFromNow')) + '</p>' : '') + timeline(slots, dayList, d, loc) +
       '<div class="btn-row">' +
       '<button type="button" class="btn" data-act="auto">' + esc(t('autoFill')) + '</button>' +
       '<button type="button" class="btn" data-act="copyweek">' + esc(t('copyLastWeek')) + '</button>' +
@@ -1206,6 +1343,12 @@
       html += '<h3 class="h3">' + esc(t('overages')) + '</h3><ul class="list">' + overs.map(function (o) {
         return '<li><span class="tnum">' + esc(rangeText(o.from, o.to)) + '</span><span class="over-n">' + esc(t('overLabel', o.count)) + '</span></li>';
       }).join('') + '</ul>';
+    }
+    // 候補がいなければ、この日の空きをそのままほかの店のスタッフに募集する（GM の判断だけで出せる。もう一度も同じボタン）
+    if (gaps.length && d >= S.today && locAssign(loc).some(function (a) { return a.date === d; }) && currentUser().role === 'corp') {
+      var again = gaps.every(function (g) { return askedGap(loc, { date: d, from: g.from, to: g.to }); });
+      html += (ui.adm.dayResult && ui.adm.dayResult.key === loc + d ? '<p class="result-line">' + esc(ui.adm.dayResult.text) + '</p>' : '') +
+        '<button type="button" class="btn btn-block" data-act="dayask" data-d="' + d + '">' + esc(t(again ? 'dayAskAgain' : 'dayAsk')) + '</button>';
     }
     html += '</section>';
     if (ui.adm.gap) html += candidatePanel(loc, d);
@@ -1245,19 +1388,7 @@
       var cls = s.need === 0 && s.have === 0 ? 'c-none' : s.have < s.need ? 'c-short' : s.have > s.need ? 'c-over' : 'c-ok';
       return '<span class="tl-c ' + cls + '" title="' + esc(rangeText(s.from, s.to) + ' ' + t('need') + s.need + ' / ' + t('have') + s.have) + '"></span>';
     }).join('');
-    var hours = '';
-    for (var hh = 0; hh <= 24; hh += 3) hours += '<span style="left:' + (hh / 24 * 100) + '%">' + hh + '</span>';
-    var bars = list.map(function (a) {
-      var ax = E.onDayAxis(a, d);
-      var u = userById(a.userId);
-      var brk = (a.breaks || []).map(function (b) {
-        var bx = E.onDayAxis({ date: a.date, from: b.from, to: b.to }, d);
-        if (!bx) return '';
-        return '<span class="tl-break" style="left:' + ((bx.from - ax.from) / (ax.to - ax.from) * 100) + '%;width:' + ((bx.to - bx.from) / (ax.to - ax.from) * 100) + '%"></span>';
-      }).join('');
-      return '<div class="tl-row"><span class="tl-bar' + (a.status === 'draft' ? ' draft' : '') + '" style="left:' + (ax.from / DAY * 100) + '%;width:' + ((ax.to - ax.from) / DAY * 100) + '%">' +
-        brk + '<span class="tl-label">' + esc(u.name) + (a.to > DAY && a.date === d ? ' →' : '') + '</span></span></div>';
-    }).join('');
+    var bars = list.map(function (a) { return tlRow(a, d); }).join('');
     var nums = '';
     for (var h1 = 0; h1 < 24; h1++) {
       var worst = 0;
@@ -1269,8 +1400,7 @@
       var ax = E.onDayAxis(o, d);
       return '<span class="tl-ov' + (o.count === 1 ? ' oneop' : '') + '" style="left:' + (ax.from / DAY * 100) + '%;width:' + ((ax.to - ax.from) / DAY * 100) + '%">' + esc(o.count === 1 ? t('oneop') : o.count === 0 ? t('ovClosed') : t('ovCount', o.count)) + '</span>';
     }).join('') : '';
-    return '<div class="scroll-x"><div class="tl">' +
-      '<div class="tl-hours" aria-hidden="true">' + hours + '</div>' +
+    return '<div class="scroll-x tl-box"><div class="tl">' + hourScale() +
       (ov ? '<div class="tl-ovrow">' + ov + '</div>' : '') +
       '<div class="tl-strip" aria-hidden="true">' + cells + '</div>' +
       '<div class="tl-nums" aria-hidden="true">' + nums + '</div>' + bars + '</div></div>' +
@@ -1293,7 +1423,7 @@
       var warn = r.status === 'outside' || r.status === 'unanswered';
       return '<li class="cand-row"><span class="li-name">' + esc(r.user.name) +
         ' <span class="tag">' + esc(r.home ? t('homeStore') : t('support')) + '</span>' +
-        ' <span class="muted small">' + esc(t(r.user.position === 'hall' ? 'posHall' : 'posKitchen')) + '</span></span>' +
+        '</span>' +
         '<span class="cst cst-' + r.status + '">' + esc(statusLabel(r.status)) + '</span>' +
         '<span class="muted small">' + esc(t('weekHours', Math.round(r.weekMinutes / 6) / 10)) + '</span>' +
         '<button type="button" class="btn btn-sm ' + (warn ? 'btn-ghost' : 'btn-primary') + '" data-act="assign" data-uid="' + r.user.id + '">' + esc(t('assign')) + '</button></li>';
@@ -1532,8 +1662,6 @@
 
     // 3. ふだんは開かなくてよい設定と確認。対応が要るもの（未提出・休憩）は、閉じたままでも札で分かるようにする
     var missing = staff.length - done.length;
-    var dr = ui.adm.unitDraft && ui.adm.unitDraft.loc === loc ? ui.adm.unitDraft : (ui.adm.unitDraft = { loc: loc, unit: l.wishUnit, lead: l.leadDays });
-    var dirty = dr.unit !== l.wishUnit;
     var ct = St.collectionOf(S, p);
     var pats = (S.fixedPatterns || []).filter(function (fp) { return fp.locationId === loc; });
     var fr = ui.adm.fixedResult && ui.adm.fixedResult.key === loc + p.id ? ui.adm.fixedResult : null;
@@ -1557,12 +1685,8 @@
         return '<li><span class="li-date">' + esc(fmtDate(a.date)) + '</span><span>' + esc(userById(a.userId).name + ' ' + rangeText(a.from, a.to)) + '</span><span class="warn small">' + esc(t('breakWarn_' + E.breakCheck(a).reason)) + '</span>' +
           '<button type="button" class="btn btn-sm btn-ghost" data-act="autobreak" data-id="' + a.id + '">' + esc(t('breakAuto')) + '</button></li>';
       }).join('') + '</ul>' : '<p class="ok-line">' + esc(t('mkBreaksOk')) + '</p>') + '</div>';
-    // 募集の設定（反映を押すまで変わらない）。回収・締切は GM の「回収スケジュール」で全店舗共通に決まる
-    html += '<div class="more-sec"><h3 class="h3">' + esc(t('mkSetting')) + '</h3>' +
-      '<div class="seg seg-sm">' + ['week', '2week', 'month'].map(function (u) { return chip(dr.unit === u, 'unit', u, esc(unitLabel(u))); }).join('') + '</div>' +
-      '<p class="muted small">' + esc(t('mkSettingHelp')) + '</p>' +
-      '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="unitapply"' + permDis('periodUnit') + '' + (dirty ? '' : ' disabled') + '>' + esc(t('apply')) + '</button>' +
-      (dirty ? '<button type="button" class="btn btn-ghost" data-act="unitrevert">' + esc(t('tplRevert')) + '</button>' : '') + '</div>' +
+    // 希望を集める予定。集める単位は GM の「個人設定」、回収・締切は「回収スケジュール」で全店舗共通に決まる
+    html += '<div class="more-sec"><h3 class="h3">' + esc(t('mkSchedule', unitLabel(l.wishUnit))) + '</h3>' +
       '<ul class="list coll-list">' + collRows(ct, St.deadlineOf(S, loc, p)) + '</ul><p class="muted small">' + esc(t('collByGM')) + '</p></div>';
     return html + '</details></section>';
   }
@@ -1626,7 +1750,7 @@
     var html = '<section class="card"><h1 class="h1">' + esc(t('tabStores')) + '</h1><p class="muted small">' + esc(t('storesHelp')) + '</p><ul class="list">';
     dr.forEach(function (l, i) {
       var staff = S.users.filter(function (u) { return u.role === 'employee' && u.homeLocationId === l.id; }).length;
-      var ams = S.users.filter(function (u) { return u.role === 'store' && u.locationIds.indexOf(l.id) >= 0; }).map(function (u) { return u.name; });
+      var ams = S.users.filter(function (u) { return u.role === 'store' && u.active !== false && u.locationIds.indexOf(l.id) >= 0; }).map(function (u) { return u.name; });
       html += '<li class="store-row' + (l.active === false ? ' off' : '') + '"><div class="grid2 store-grid">' +
         '<label class="lbl">' + esc(t('storeName')) + '<input class="inp" data-act="stname" data-i="' + i + '" value="' + esc(l.name.ja) + '"></label>' +
         '<label class="lbl">' + esc(t('blockName')) + '<input class="inp" data-act="stblock" data-i="' + i + '" value="' + esc(l.block || '') + '" placeholder="' + esc(t('blockPh')) + '"></label></div>' +
@@ -1762,7 +1886,7 @@
           (u.supportLocationIds.length ? '<span class="tag">' + esc(t('support')) + '</span>' : '') +
           (changed.indexOf(u.id) >= 0 ? '<span class="tag tag-draft">' + esc(t('changedShort')) + '</span>' : '');
         html += '<li class="crew-row' + (open ? ' open' : '') + '"><button type="button" class="crew-head" aria-expanded="' + open + '" data-act="staffopen" data-v="' + u.id + '">' +
-          '<span class="crew-name"><strong>' + esc(u.name) + '</strong><span class="muted small">' + esc((u.testerId ? u.testerId + '・' : '') + t(u.position === 'hall' ? 'posHall' : 'posKitchen')) + '</span></span>' +
+          '<span class="crew-name"><strong>' + esc(u.name) + '</strong><span class="muted small">' + esc(u.testerId || '') + '</span></span>' +
           '<span class="sc-badges">' + badges + '</span>' + icon('chevron', 'ico-right' + (open ? ' rot' : '')) + '</button>';
         if (open) {
           html += '<div class="crew-body"><p class="muted small">' + esc(targetText(prof)) + '</p>' +
@@ -2027,10 +2151,10 @@
       if (blocked.length) html += '<details><summary>' + esc(t('helpBlockedList')) + '（' + blocked.length + '）</summary><ul class="list">' + blocked.map(function (x) {
         return '<li><span class="li-name">' + esc(x.u.name) + ' <span class="tag">' + esc(locName(x.u.homeLocationId)) + '</span></span><span class="muted small">' + esc(t('helpBlocked_' + x.reason)) + '</span></li>';
       }).join('') + '</ul></details>';
-      // 応援募集: 希望がある人にまとめてお知らせ（同じ要請へは 3 時間あける）
+      // 応援募集: 希望がある人にまとめてお知らせ。もう送ってあるときは、GM の判断でもう一度送れる
       if (helpRecruiting(r) && fit.length) {
         var cs = St.cooldownStatus(S, { type: 'help', loc: r.fromLoc, caseKey: r.id, to: fit.map(function (x) { return x.u.id; }) });
-        html += cooldownNote(cs) + '<button type="button" class="btn btn-sm btn-block" data-act="hrecruit" data-id="' + r.id + '"' + (cs.send.length ? '' : ' disabled') + '>' + icon('notify') + ' ' + esc(cs.send.length ? t('helpRecruitSend', cs.send.length) : t('remindBlocked')) + '</button>';
+        html += '<button type="button" class="btn btn-sm btn-block" data-act="hrecruit" data-id="' + r.id + '">' + icon('notify') + ' ' + esc(cs.send.length ? t('helpRecruitSend', cs.send.length) : t('helpRecruitAgain', fit.length)) + '</button>';
       }
       html += '<div class="btn-row"><button type="button" class="btn btn-sm btn-ghost" data-act="hclose" data-id="' + r.id + '">' + esc(t('helpCloseGM')) + '</button></div></div>';
     });
@@ -2060,13 +2184,13 @@
       }
       var inP = all.filter(function (a) { return a.date >= p.start && a.date <= p.end; });
       var drafts = all.filter(function (a) { return a.status === 'draft' && a.date >= S.today; }).length;
-      if (drafts) tasks.push({ level: 'mid', text: t('taskDrafts', locName(loc), drafts), act: 'gomake', v: loc });
+      if (drafts) tasks.push({ level: 'mid', text: t('taskDrafts', locName(loc), drafts), short: t('kDrafts', drafts), act: 'gomake', v: loc });
       var br = inP.filter(function (a) { return !E.breakCheck(a).ok; }).length;
-      if (br) tasks.push({ level: 'mid', text: t('taskBreaks', locName(loc), br), act: 'gomake', v: loc });
+      if (br) tasks.push({ level: 'mid', text: t('taskBreaks', locName(loc), br), short: t('kBreaks', br), act: 'gomake', v: loc });
       var fixedReq = staff.filter(function (u) { var f = (S.profiles[u.id] || {}).fixedRequest; return f && f.status === 'pending'; }).length;
-      if (fixedReq) tasks.push({ level: 'mid', text: t('taskFixedReq', locName(loc), fixedReq), act: 'gostaff', v: loc });
+      if (fixedReq) tasks.push({ level: 'mid', text: t('taskFixedReq', locName(loc), fixedReq), short: t('kFixedReq', fixedReq), act: 'gostaff', v: loc });
       var lateReq = S.requests.filter(function (r) { var u = userById(r.userId); return u && u.homeLocationId === loc && !r.done; }).length;
-      if (lateReq) tasks.push({ level: 'mid', text: t('taskLateReq', locName(loc), lateReq), act: 'gosubs', v: loc });
+      if (lateReq) tasks.push({ level: 'mid', text: t('taskLateReq', locName(loc), lateReq), short: t('kLateReq', lateReq), act: 'gosubs', v: loc });
     });
     var order = { high: 0, mid: 1, low: 2 };
     return tasks.sort(function (a, b) { return order[a.level] - order[b.level]; });
@@ -2092,7 +2216,7 @@
     var o = ui.adm.allOpts = ui.adm.allOpts || { clear: true };
     var made = g.fill.filter(function (f) { return f.x.made; });
     var same = g.fill.every(function (f) { return f.period.id === g.fill[0].period.id; }); // 店舗ごとに期間を変えているときは、行に期間を出す
-    var html = '<section class="card fill-card" id="allstores"><h1 class="h1">' + esc(same ? t('gmFillTitle', periodLabel(g.fill[0].period)) : t('gmFillTitleMixed')) + '</h1>';
+    var html = '<section class="card fill-card" id="allstores"><h2 class="h1">' + esc(same ? t('gmFillTitle', periodLabel(g.fill[0].period)) : t('gmFillTitleMixed')) + '</h2>';
     var how = '<details class="how" data-keep="allhow"' + (keepOpen('allhow') ? ' open' : '') + '><summary>' + esc(made.length ? t('gmRedo') : t('gmHow')) + '</summary>' +
       '<ol class="steps-list"><li>' + esc(t('allStep1')) + '</li><li>' + esc(t('allStep2')) + '</li><li>' + esc(t('allStep3')) + '</li></ol>' +
       '<label class="check"><input type="checkbox" data-act="allclear"' + (o.clear ? ' checked' : '') + '> ' + esc(t('allClear')) + '</label>' +
@@ -2102,7 +2226,7 @@
         '<button type="button" class="btn btn-primary btn-block" data-act="allrun">' + esc(t('allRun', g.fill.length)) + '</button>' + how + '</section>';
     }
     var sum = sumShort(made.map(function (f) { return f.x; }));
-    html += fillBlock(sum, 'lg') + '<h2 class="h3">' + esc(t('fillByStore')) + '</h2>' +
+    html += fillBlock(sum, 'lg') + '<h3 class="h3">' + esc(t('fillByStore')) + '</h3>' +
       '<ul class="frows">' + g.fill.map(function (f) {
         return '<li><button type="button" class="frow" data-act="allopen" data-v="' + f.loc + '"><span class="frow-name"><span class="store-dot" style="--store:' + storeColor(f.loc) + '" aria-hidden="true"></span>' + esc(locName(f.loc)) + '</span>' +
           (f.x.made ? fillBar(f.x) + fillSide(f.x) : '<span class="fbar fbar-none" aria-hidden="true"></span><span class="muted small">' + esc(t('fillNone')) + '</span>') +
@@ -2111,7 +2235,7 @@
     // 応募が後から来たときのボタン
     var pend = (S.helpRequests || []).filter(function (q) { return q.status === 'open' && q.date >= S.today && (q.volunteers || []).some(function (v) { return v.status === 'pending'; }) && (q.helpers || []).length < q.count; }).length;
     if (ui.adm.secondResult) html += '<p class="result-line">' + esc(ui.adm.secondResult) + '</p>';
-    if (g.second.length) html += '<button type="button" class="btn btn-primary btn-block" data-act="second">' + esc(t('gmSecondBtn', fmtQ(sum.short))) + '</button>';
+    if (g.second.length) html += '<button type="button" class="btn btn-primary btn-block" data-act="second">' + esc(t(ui.adm.secondResult ? 'gmSecondBtnAgain' : 'gmSecondBtn', fmtQ(sum.short))) + '</button>';
     if (pend) html += '<button type="button" class="btn btn-block" data-act="acceptvol">' + esc(t('acceptVolBtn', pend)) + '</button>';
     if (!sum.short) html += '<p class="muted">' + esc(t('gmNextPublish')) + '</p>';
     return html + how + '</section>';
@@ -2135,7 +2259,7 @@
     if (me.role !== 'corp' || !St.activeLocations(S).length) return '';
     var g = gmTargets();
     var made = g.fill.some(function (f) { return f.x.made; });
-    return made ? gmFillCard(g) + gmChaseCard(g) : gmChaseCard(g) + gmFillCard(g);
+    return nearCard(me) + (made ? gmFillCard(g) + gmChaseCard(g) : gmChaseCard(g) + gmFillCard(g));
   }
 
   function tasksView(me) {
@@ -2474,11 +2598,11 @@
     var scrollTo = null;
     function byId(id) { return S.assignments.filter(function (x) { return x.id === id; })[0]; }
     // AM の権限（GM が「役職」で設定）。権限が無い操作は止める
-    var NEED = { unitapply: 'periodUnit', publish: 'publish', mkpublish: 'publish', ovadd: 'overrides', ovdel: 'overrides', fxapprove: 'fixedApprove', fxreject: 'fixedApprove', fxsave: 'fixedApprove', fxdel: 'fixedApprove', tplsave: 'templates', tplapply: 'templates', mkfixed: 'publish' };
+    var NEED = { publish: 'publish', mkpublish: 'publish', ovadd: 'overrides', ovdel: 'overrides', fxapprove: 'fixedApprove', fxreject: 'fixedApprove', fxsave: 'fixedApprove', fxdel: 'fixedApprove', tplsave: 'templates', tplapply: 'templates', mkfixed: 'publish' };
     NEED.dlsave = NEED.dlext = NEED.dlreset = NEED.lateall = NEED.lateone = 'periodUnit';
     if (NEED[act] && !canDo(NEED[act])) { ui.toast = t('noPerm'); render(); return; }
     // GM だけの操作（テストデータは、アカウントが1つも無いときだけ誰でも作り直せる）
-    var gmOnly = { tddel: 1, cdstep: 1, tdregen: S.users.length ? 1 : 0, recollectall: 1, reinfo: 1, acceptvol: 1, collapply: 1, chaseall: 1, second: 1, allrun: 1 };
+    var gmOnly = { tddel: 1, cdstep: 1, tdregen: S.users.length ? 1 : 0, recollectall: 1, reinfo: 1, acceptvol: 1, nearask: 1, dayask: 1, nearpublish: 1, unitapply: 1, collapply: 1, chaseall: 1, second: 1, allrun: 1 };
     if (gmOnly[act] && !(me && me.role === 'corp')) { ui.toast = t('noPerm'); render(); return; }
 
     switch (act) {
@@ -2637,8 +2761,49 @@
       case 'snav': M.storeDate = E.addDays(M.storeDate, Number(v) * (M.storeMode === 'week' ? 7 : 1)); break;
 
       // ---- 管理者 ----
-      case 'tab': A.tab = v; A.gap = null; A.editing = null; A.moreOpen = false; window.scrollTo(0, 0); break;
-      case 'more': A.moreOpen = !A.moreOpen; break;
+      case 'tab': A.tab = v; A.gap = null; A.editing = null; A.moreOpen = false; A.shiftOpen = false; window.scrollTo(0, 0); break;
+      case 'more': A.moreOpen = !A.moreOpen; A.shiftOpen = false; break;
+      case 'shiftmenu': A.shiftOpen = !A.shiftOpen; A.moreOpen = false; break;
+      case 'pickstore': A.loc = v; A.gap = null; A.cell = null; A.makePeriod = null; A.subPeriod = null; if (A.tab !== 'shifts') A.tab = 'make'; A.shiftOpen = false; window.scrollTo(0, 0); break;
+      case 'neardays': A.nearDays = Number(v); A.nearResult = null; break;
+      case 'neargap': {
+        A.loc = el.getAttribute('data-loc'); A.date = el.getAttribute('data-d'); A.tab = 'shifts'; A.view = 'day'; A.cell = null; A.replacing = null;
+        var nf = Number(el.getAttribute('data-f'));
+        var nt = Number(el.getAttribute('data-t'));
+        A.gap = { key: nf + '-' + nt, from: nf, to: nt };
+        scrollTo = 'cand';
+        break;
+      }
+      case 'nearpublish': {
+        var nd = nearDrafts();
+        if (!nd.length) break;
+        var ids = {};
+        nd.forEach(function (a) { ids[a.id] = 1; });
+        var nl = fmtDate(S.today) + '〜' + fmtDate(E.addDays(S.today, 6));
+        commit(function (s) { s.assignments.forEach(function (a) { if (ids[a.id]) a.status = 'published'; }); }, { type: 'hPublish', loc: '*', detail: nl + ' ' + nd.length });
+        St.activeLocations(S).forEach(function (l) {
+          var mine = S.assignments.filter(function (a) { return ids[a.id] && a.locationId === l.id; });
+          if (mine.length) publishNotify(l.id, 'near:' + S.today, nl, mine);
+        });
+        A.nearResult = null;
+        ui.toast = t('nearPublished', nd.length);
+        break;
+      }
+      case 'nearask':
+      case 'dayask': {
+        // ヘルプの募集・再募集は GM の判断だけで出す（だれかの許可を待たない）
+        var ad = el.getAttribute('data-d');
+        var an = Number(v);
+        var askTo = ad ? [{ loc: A.loc, dates: [ad] }] : St.activeLocations(S).map(function (l) {
+          return { loc: l.id, dates: nearOf(l.id)[an].gaps.map(function (g) { return g.date; }).filter(function (d, k, arr) { return arr.indexOf(d) === k; }) };
+        }).filter(function (x) { return x.dates.length; });
+        var ar = St.recruit(S, me.name, askTo, { force: true });
+        S = ar.state;
+        var atext = ar.ok ? t('gmSecondDone', ar.people, ar.placed) : t('askNobody');
+        if (!ar.stale) { if (ad) A.dayResult = { key: A.loc + ad, text: atext }; else { A.nearDays = an; A.nearResult = atext; } }
+        ui.toast = ar.ok ? t('gmSecondToast') : ar.stale ? t('staleBanner') : t('askNobody');
+        break;
+      }
       case 'view': A.view = v; A.gap = null; A.editing = null; break;
       case 'today': A.date = S.today; break;
       case 'anav': {
@@ -2810,10 +2975,10 @@
         break;
       }
       case 'second': {
-        var sr = St.secondRecruit(S, me.name);
+        var sr = St.secondRecruit(S, me.name, { force: true });
         S = sr.state;
         if (sr.ok) A.secondResult = t('gmSecondDone', sr.people, sr.placed);
-        ui.toast = sr.ok ? t('gmSecondToast') : sr.stale ? t('staleBanner') : t('gmSecondAgain');
+        ui.toast = sr.ok ? t('gmSecondToast') : sr.stale ? t('staleBanner') : t('askNobody');
         if (sr.ok) scrollTo = 'allstores';
         break;
       }
@@ -2926,7 +3091,8 @@
           var st0 = E.availabilityFor(S.availability, u.id, rq.date, rq.from, rq.to, NG());
           return (st0 === 'available' || st0 === 'preferred') && !St.helpBlocked(S, u.id, rq.date);
         }).map(function (u) { return u.id; });
-        var hr = St.send(S, { type: 'help', loc: rq.fromLoc, caseKey: rq.id, to: cand, fromName: me.name, meta: { helpId: rq.id },
+        var fresh = St.cooldownStatus(S, { type: 'help', loc: rq.fromLoc, caseKey: rq.id, to: cand }).send;
+        var hr = St.send(S, { type: 'help', loc: rq.fromLoc, caseKey: rq.id, to: fresh.length ? fresh : cand, force: true, fromName: me.name, meta: { helpId: rq.id },
           text: t('helpRecruitMsg', locName(rq.fromLoc), helpWhen(rq), rq.count - (rq.helpers || []).length, fmtDL(helpDeadline(rq))) + (rq.note ? '\n' + rq.note : '') },
           { type: 'hHelp', loc: rq.fromLoc, actor: me.name, detail: t('ntype_help') + ' ' + locName(rq.fromLoc) + ' ' + helpWhen(rq) });
         S = hr.state;
@@ -2957,13 +3123,13 @@
 
       // ---- シフト作成 ----
       case 'mperiod': A.makePeriod = E.shiftPeriod(makePeriodOf(A.loc), Number(v)); break;
-      case 'unit': A.unitDraft.unit = v; break;
+      case 'unit': A.unitDraft = v; break;
       case 'unitrevert': A.unitDraft = null; break;
       case 'unitapply': {
-        // 反映を押したときだけ、店舗の募集単位・締切を変える（入力済みの希望は日付ごとに残る）
+        // 反映を押したときだけ、全店舗の「希望を集める単位」を変える（入力済みの希望は日付ごとに残る）
         var ud = A.unitDraft;
-        commit(function (s) { s.locations.forEach(function (l) { if (l.id === ud.loc) { l.wishUnit = ud.unit; l.leadDays = ud.lead; } }); },
-          { type: 'hUnit', detail: locName(ud.loc) + ' ' + unitLabel(ud.unit) + '・' + t('daysBefore', ud.lead) });
+        if (!ud || me.role !== 'corp') break;
+        commit(function (s) { s.locations.forEach(function (l) { l.wishUnit = ud; }); }, { type: 'hUnit', loc: '*', detail: t('ctxAllStores', St.activeLocations(S).length) + ' ' + unitLabel(ud) });
         A.unitDraft = null; A.makePeriod = null; A.subPeriod = null;
         ui.toast = t('applied');
         break;

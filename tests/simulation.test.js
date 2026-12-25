@@ -150,9 +150,10 @@ test('8. 勤務不可曜日と希望が重なったら勤務不可を優先し�
 test('9. GM・AM の権限: GM はすべて、AM は担当店舗と設定された操作だけ', () => {
   const { Store, s } = setup();
   const gm = s.users.find((u) => u.title === 'GM');
-  const am = s.users.find((u) => u.title === 'AM');
+  // AM は、いったん外している（Store.USE_AM）。また使うときのために、権限の判定だけは残してある
+  assert.equal(Store.USE_AM, false);
+  const am = { id: 'a_am1', title: 'AM', role: 'store', locationIds: ['s11', 's12', 's15'] };
   assert.equal(gm.locationIds.length, 5);
-  assert.equal(am.locationIds.length, 3);
   assert.equal(Store.can(s, gm, 'staffHome'), true);
   assert.equal(Store.can(s, am, 'staffHome'), false);
   assert.equal(Store.can(s, am, 'publish'), true);

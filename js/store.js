@@ -13,13 +13,13 @@
 (function () {
   'use strict';
   var E = window.SchedEngine;
-  var KEY = 'sonaria-scheduler:v7';
+  var KEY = 'sonaria-scheduler:v8';
   /*
    * 以前の保存先。本番のデータは引き継ぐ（migrate）。体験版は、店舗の数と所属が変わったので、新しい5店舗で始め直す
    * どちらも以前の保存は消さない（体験版で、ブラウザの空きが足りずに新しい保存ができないときだけ消す。write を参照）
    */
-  var OLD_KEYS = ['sonaria-scheduler:v6', 'sonaria-scheduler:v5', 'sonaria-scheduler:v4', 'sonaria-scheduler:v3'];
-  var VERSION = 7;
+  var OLD_KEYS = ['sonaria-scheduler:v7', 'sonaria-scheduler:v6', 'sonaria-scheduler:v5', 'sonaria-scheduler:v4', 'sonaria-scheduler:v3'];
+  var VERSION = 8;
   var memory = null; // localStorage が使えないときの退避先
   var nowOverride = null; // テスト用の「現在時刻」（保存しない）
   var CLOCK_KEY = 'sonaria.testClock'; // テスト環境だけ: 時刻を進めるためのずれ（ミリ秒）
@@ -133,6 +133,11 @@
     { code: 'GM', name: { ja: 'ゼネラルマネージャー', en: 'General Manager' } },
     { code: 'AM', name: { ja: 'エリアマネージャー', en: 'Area Manager' } }
   ];
+  /*
+   * AM（エリアマネージャー）を使うか。2026-12-26 運営者の指示「いったん AM の存在は無視」で外した。ヘルプの募集・再募集は GM の判断だけで進む
+   * 偽のとき: 見本に AM を作らない・役職の画面を出さない・以前のデータの AM は無効（active: false）にして消さずに残す
+   */
+  var USE_AM = false;
   // AM ができること（GM が設定で変えられる）。GM はすべてできる
   var AM_PERMS = { templates: true, overrides: true, periodUnit: true, publish: true, fixedApprove: true, staffHome: false };
 
@@ -260,7 +265,6 @@
         role: 'employee',
         homeLocationId: loc.id,
         supportLocationIds: support,
-        position: i % 2 ? 'hall' : 'kitchen',
         lang: 'ja',
         isTester: true,
         pattern: pat.key,
@@ -271,7 +275,7 @@
     }
     // title: 役職マスターの GM / AM。role は画面の権限（corp=全店、store=担当店舗だけ）
     users.push({ id: 'a_corp', testerId: 'T-GM', order: 0, name: '高橋 誠', email: 'gm@example.test', title: 'GM', role: 'corp', locationIds: locations.map(function (l) { return l.id; }), isTester: true });
-    users.push({ id: 'a_am1', testerId: 'T-AM', order: 0, name: '渡辺 彩花', email: 'am@example.test', title: 'AM', role: 'store', locationIds: locations.slice(0, 3).map(function (l) { return l.id; }), isTester: true });
+    if (USE_AM) users.push({ id: 'a_am1', testerId: 'T-AM', order: 0, name: '渡辺 彩花', email: 'am@example.test', title: 'AM', role: 'store', locationIds: locations.slice(0, 3).map(function (l) { return l.id; }), isTester: true });
     return users;
   }
 
@@ -488,6 +492,18 @@
    *   made: この期間の勤務が1件でも入っているか（仮シフトを組む前は「100% 空き」ではなく「まだ組んでいない」と出す）
    *   days: 日ごとの { date, need, short, gaps: [{ from, to, count }] }
    */
+  /*
+   * 今日は、もう過ぎた時間を数えない（いまから埋められる分だけ。15分きざみで切り上げ）。ほかの日は 0
+   * 「あと何時間ぶん空いているか」を、画面・募集のどちらでも同じにするため、数える所はすべてここを通す
+   */
+  function cutFor(d) {
+    var p = E.jstParts(now());
+    return d === p.date ? Math.ceil(p.minutes / 15) * 15 : 0;
+  }
+  function gapsOn(req, mine, d) {
+    var cut = cutFor(d);
+    return E.shortages(req, mine, d).filter(function (g) { return g.to > cut; }).map(function (g) { return { from: Math.max(g.from, cut), to: g.to, count: g.count }; });
+  }
   function shortOf(state, loc, dates, assigns) {
     var mine = (assigns || state.assignments).filter(function (a) { return a.locationId === loc; });
     var set = {};
@@ -503,10 +519,40 @@
     }
     dates.forEach(function (d) {
       var req = requirementsFor(state, loc, d);
-      var f = E.fill(req, mine, d);
-      out.need += f.need;
-      out.short += f.need - f.have;
-      out.days.push({ date: d, made: madeDay(d), need: f.need, short: f.need - f.have, gaps: E.shortages(req, mine, d) });
+      var cut = cutFor(d);
+      var need = 0;
+      var short = 0;
+      E.coverage(req, mine, d).forEach(function (s) {
+        if (s.from < cut) return;
+        need += s.need;
+        short += Math.max(0, s.need - s.have);
+      });
+      out.need += need;
+      out.short += short;
+      out.days.push({ date: d, made: madeDay(d), need: need, short: short, gaps: gapsOn(req, mine, d) });
+    });
+    return out;
+  }
+  /*
+   * 直近の空き（今日・3日・7日。どれも今日から数える）。GM が「どの店を先に埋めるか」を決めるための数
+   * 返り値: { 1: x, 3: x, 7: x }、x = { need, short, unmade: まだ組んでいない日数, gaps: [{ date, from, to, count }] }
+   * まだ組んでいない日は空きの時間に混ぜず、日数だけを返す（混ぜると、埋まっていない時間が読めなくなる）
+   */
+  var NEAR = [1, 3, 7];
+  function nearTerm(state, loc) {
+    var today = todayTokyo();
+    var dates = [];
+    for (var i = 0; i < 7; i++) dates.push(E.addDays(today, i));
+    var days = shortOf(state, loc, dates).days;
+    var out = {};
+    NEAR.forEach(function (n) {
+      var x = out[n] = { need: 0, short: 0, unmade: 0, gaps: [] };
+      days.slice(0, n).forEach(function (d) {
+        if (!d.made) { x.unmade++; return; }
+        x.need += d.need;
+        x.short += d.short;
+        d.gaps.forEach(function (g) { x.gaps.push({ date: d.date, from: g.from, to: g.to, count: g.count }); });
+      });
     });
     return out;
   }
@@ -514,7 +560,7 @@
   function gapsOf(state, loc, dates, assigns) {
     var mine = assigns.filter(function (a) { return a.locationId === loc; });
     var out = [];
-    dates.forEach(function (d) { E.shortages(requirementsFor(state, loc, d), mine, d).forEach(function (g) { out.push({ date: d, from: g.from, to: g.to, count: g.count }); }); });
+    dates.forEach(function (d) { gapsOn(requirementsFor(state, loc, d), mine, d).forEach(function (g) { out.push({ date: d, from: g.from, to: g.to, count: g.count }); }); });
     return out;
   }
   /*
@@ -785,7 +831,7 @@
     var hp = openPeriod(state, 's3');
     var sat = hp.start;
     while (E.weekday(sat) !== 6) sat = E.addDays(sat, 1);
-    state.helpRequests.push({ id: 'help0', fromLoc: 's3', toGM: true, date: sat, from: h(18), to: h(22), count: 1, note: '夕方のピークに1名お願いします', status: 'open', createdBy: '渡辺 彩花', at: nowIso(), deadlineAt: E.jstAt(E.addDays(sat, -2), h(15.5)), helpers: [], volunteers: [] });
+    state.helpRequests.push({ id: 'help0', fromLoc: 's3', toGM: true, date: sat, from: h(18), to: h(22), count: 1, note: '夕方のピークに1名お願いします', status: 'open', createdBy: '高橋 誠', at: nowIso(), deadlineAt: E.jstAt(E.addDays(sat, -2), h(15.5)), helpers: [], volunteers: [] });
     // 確定シフト: 受付中の期間より前・今日より前の日を、固定シフト → 仮配置案の順に埋めて公開済みにする
     var ng = ngFnFor(state);
     //（年末のように週が月をまたぐときも、受付中の期間の前の日まで空けない）
@@ -964,6 +1010,11 @@
       s.users.forEach(function (u) { if (u.role === 'corp') u.locationIds = s.locations.map(function (l) { return l.id; }); });
       s.version = 7;
     }
+    if (s.version === 7) {
+      // キッチン・ホールの役割をなくした。AM は、使わない間は無効にする（消さない。また使うときに戻せる）
+      s.users.forEach(function (u) { delete u.position; if (!USE_AM && u.role === 'store') u.active = false; });
+      s.version = 8;
+    }
     return s;
   }
 
@@ -998,7 +1049,8 @@
    * クールタイムの判定 → メッセージ・送信履歴を足す → テスト環境ならテスターが返す
    */
   function sendInto(latest, req, audit) {
-    var st = cooldownStatus(latest, req);
+    // force: GM が「もう一度募集する」を押したとき。間をあける決まり（クールタイム）より GM の判断を優先する
+    var st = req.force ? { send: uniq(req.to || []), blocked: [], nextAt: null } : cooldownStatus(latest, req);
     if (!st.send.length) return { sent: [], blocked: st.blocked, nextAt: st.nextAt, bot: null };
     var at = now();
     var msg = { id: 'msg' + latest.nextId++, type: req.type, caseKey: req.caseKey, version: req.version, locationId: req.loc, fromName: req.fromName, to: st.send.slice(), text: req.text, at: new Date(at).toISOString(), readBy: {}, meta: req.meta || null };
@@ -1116,7 +1168,7 @@
     list.forEach(function (tg) {
       var l = locationById(latest, tg.loc);
       var p = tg.period;
-      gapsOf(latest, l.id, E.periodDates(p), latest.assignments).forEach(function (g0) {
+      gapsOf(latest, l.id, tg.dates || E.periodDates(p), latest.assignments).forEach(function (g0) {
         if (g0.date < todayTokyo()) return;
         // 短い不足（2時間未満）は、前後を足して2時間の募集にする（15分だけの勤務は頼めないため）
         var g = { date: g0.date, from: g0.from, to: g0.to, count: g0.count };
@@ -1139,7 +1191,7 @@
         }).map(function (u) {
           return { id: u.id, sup: u.supportLocationIds.indexOf(l.id) >= 0 ? 0 : 1, wk: E.minutesFor(byUser[u.id] || [], u.id, wk) };
         }).sort(function (a, b) { return a.sup - b.sup || a.wk - b.wk || (a.id < b.id ? -1 : 1); }).slice(0, REINFO_MAX).map(function (x) { return x.id; });
-        if (to.length) reqs.push({ type: 'help', loc: l.id, caseKey: r.id, to: to, fromName: fromName, meta: { helpId: r.id, reinfo: true }, text: '【ヘルプ募集】' + shortName(l) + ' ' + Number(g.date.slice(5, 7)) + '/' + Number(g.date.slice(8)) + ' ' + pad2(Math.floor(g.from / 60) % 24) + ':' + pad2(g.from % 60) + '〜' + pad2(Math.floor(g.to / 60) % 24) + ':' + pad2(g.to % 60) + '（' + g.count + '名）。入れる方は応募してください。' });
+        if (to.length) reqs.push({ type: 'help', loc: l.id, caseKey: r.id, to: to, force: !!opts.force, fromName: fromName, meta: { helpId: r.id, reinfo: true }, text: '【ヘルプ募集】' + shortName(l) + ' ' + Number(g.date.slice(5, 7)) + '/' + Number(g.date.slice(8)) + ' ' + pad2(Math.floor(g.from / 60) % 24) + ':' + pad2(g.from % 60) + '〜' + pad2(Math.floor(g.to / 60) % 24) + ':' + pad2(g.to % 60) + '（' + g.count + '名）。入れる方は応募してください。' });
       });
     });
     var n = 0;
@@ -1268,11 +1320,15 @@
    * 二次募集（GM の1ボタン）: 空き枠をほかの店舗のクルーへ知らせ、届いている応募でそのまま埋める
    * 応募があとから来たら「応募者で埋める」でもう一度埋められる
    */
-  function secondRecruit(state, fromName) {
+  function secondRecruit(state, fromName, opts) {
     var targets = secondTargets(state);
     if (!targets.length) return { ok: false, state: state };
     // 1ボタンで、すべての店舗・すべての対象期間をまとめて
-    var r = helpReinfo(state, fromName, { targets: targets.map(function (x) { return { loc: x.loc, period: x.period }; }) });
+    return recruit(state, fromName, targets.map(function (x) { return { loc: x.loc, period: x.period }; }), opts);
+  }
+  // 募集（GM の判断だけで進む）: 空きをほかの店舗のクルーへ知らせ、届いた応募でそのまま埋める。targets: [{ loc, period か dates }]
+  function recruit(state, fromName, targets, opts) {
+    var r = helpReinfo(state, fromName, { targets: targets, force: !!(opts && opts.force) });
     if (r.stale) return r;
     var st = r.state;
     var a = acceptVolunteers(st, fromName);
@@ -1376,6 +1432,10 @@
     chaseTargets: chaseTargets,
     chaseAll: function (state, fromName) { return chaseAll(state, fromName); },
     secondTargets: secondTargets,
+    recruit: recruit,
+    nearTerm: nearTerm,
+    NEAR: NEAR,
+    USE_AM: USE_AM,
     secondRecruit: function (state, fromName) { return secondRecruit(state, fromName); },
     collectionOf: collectionOf,
     inRecollect: inRecollect,
