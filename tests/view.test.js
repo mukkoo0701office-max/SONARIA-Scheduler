@@ -186,6 +186,10 @@ test('上の「シフト」を押すと店舗の一覧が開き、押した店�
   assert.equal(nearRows(v.root.innerHTML, 'pickstore').length, 5);
   v.press('shiftmenu');
   assert.ok(!v.root.innerHTML.includes('store-menu'));
+  // 開いたまま別のボタンを押したら閉じる
+  v.press('shiftmenu');
+  v.press('neardays', { 'data-v': 3 });
+  assert.ok(!v.root.innerHTML.includes('store-menu'));
   v.press('shiftmenu');
   v.press('pickstore', { 'data-v': 's15' });
   assert.ok(!v.root.innerHTML.includes('store-menu'));

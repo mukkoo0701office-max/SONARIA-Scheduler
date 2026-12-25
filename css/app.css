@@ -259,6 +259,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .wk-btn:hover { border-color: var(--control); }
 .wk-cell.on .wk-btn { border: 2px solid var(--accent); background: var(--brand-soft); }
 .wk-shift { display: block; background: var(--ok); color: #fff; border-radius: 6px; padding: 1px 4px; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wk-shift + .wk-shift { margin-top: 3px; }
 .wk-shift.draft { background: #fff; color: var(--ink); border: 1px dashed var(--ok); }
 .wk-wish { font-size: 11px; color: var(--muted); }
 .wk-wish.ng { color: var(--ng); }
@@ -536,7 +537,7 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 
 /* ---------- 2026-12-26: まだ埋まっていない時間（ビッグナンバー＋ブレットバー＋店舗の行） ---------- */
 /* 画面を移ったとき、上に固定したメニューに見出しが隠れないようにする */
-.card[id] { scroll-margin-top: 136px; }
+.card[id] { scroll-margin-top: 152px; }
 .fill-card .h1, .fill-card > .h2 { margin-bottom: 10px; }
 .fill-none { margin: 4px 0; font-size: 24px; font-weight: 700; }
 .fill-label { margin: 0; font-weight: 700; color: var(--short); }
@@ -606,7 +607,9 @@ details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-heig
 .near-head .near-name { font-weight: 400; }
 .near-cell { display: grid; justify-items: center; align-content: center; min-height: 46px; padding: 2px; border-radius: 8px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .near-cell b { font-size: 16px; }
+.near-card .h1 small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .near-cell small { font-size: 12px; }
+.near-cell .is-long { font-size: 11px; letter-spacing: -.04em; }
 .near-cell .ico { width: 18px; height: 18px; vertical-align: -3px; }
 .near-cell.lv0 { background: var(--ok-bg); color: var(--ok); }
 .near-cell.lv1 { background: var(--brand-soft); color: var(--brand-dark); }
