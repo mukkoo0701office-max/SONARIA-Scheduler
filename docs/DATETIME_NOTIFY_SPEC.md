@@ -1,6 +1,8 @@
 # エリアA店舗改訂・日時管理・通知制限・テスター作成（仕様）
 
 > 2026-12-08 受領の指示書をそのまま保存したもの。実装状況は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、テスト結果は [TEST_SIMULATION_RESULTS.md](TEST_SIMULATION_RESULTS.md)。
+>
+> **2026-12-26 改訂**: 店舗は運営者の指示で5店（北口店・南口店・東口店・西口店・中央口店）に減らした。下の「10店舗」は当時の指示の記録。いまの内容は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) の「2026-12-26 追加」。
 > 追加の指示（同日）: スタッフ管理は「店舗 → テスター」の順にたどる／GM の使用頻度の少ない項目は上部メニューから縦に開く／まとめられる項目はまとめる／メニューにアイコンを付ける。
 
 ```text

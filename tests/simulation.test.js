@@ -56,7 +56,7 @@ test('3. 提出期限を過ぎると通常の提出はできず、管理者が�
   assert.equal(Store.submissionStatus(s, u, p), 'late');
   const r = Store.commit(s, (x) => { x.lateAllow[u.homeLocationId + '|' + p.id] = { all: false, uids: [u.id] }; });
   assert.equal(Store.canSubmit(r.state, u, p), true);
-  // 「中央店」は締切後〜開始前の期間があり、期限超過の人がいる
+  // 1週間ごとなので、どの店舗にも締切後〜開始前の期間があり、期限超過の人がいる（中央口店で確かめる）
   Store.setNow(NOW);
   const s3crews = crews.filter((x) => x.homeLocationId === 's3');
   const open = Store.openPeriod(s, 's3');
@@ -150,9 +150,10 @@ test('8. 勤務不可曜日と希望が重なったら勤務不可を優先し�
 test('9. GM・AM の権限: GM はすべて、AM は担当店舗と設定された操作だけ', () => {
   const { Store, s } = setup();
   const gm = s.users.find((u) => u.title === 'GM');
-  const am = s.users.find((u) => u.title === 'AM');
-  assert.equal(gm.locationIds.length, 10);
-  assert.equal(am.locationIds.length, 5);
+  // AM は、いったん外している（Store.USE_AM）。また使うときのために、権限の判定だけは残してある
+  assert.equal(Store.USE_AM, false);
+  const am = { id: 'a_am1', title: 'AM', role: 'store', locationIds: ['s11', 's12', 's15'] };
+  assert.equal(gm.locationIds.length, 5);
   assert.equal(Store.can(s, gm, 'staffHome'), true);
   assert.equal(Store.can(s, am, 'staffHome'), false);
   assert.equal(Store.can(s, am, 'publish'), true);
@@ -184,12 +185,12 @@ test('12. スタンプの非表示はユーザーごとに保存され、登録�
 test('13. テストデータの一括削除・再生成（本番の利用者は残す。本番環境では使えない）', () => {
   const { Store, s } = setup();
   // 本番の利用者（isTester なし）を1人足しておく
-  const r0 = Store.commit(s, (x) => { x.users.push({ id: 'real1', role: 'employee', name: '本番 太郎', homeLocationId: 's1', supportLocationIds: [] }); x.profiles.real1 = { ngDays: [] }; });
+  const r0 = Store.commit(s, (x) => { x.users.push({ id: 'real1', role: 'employee', name: '本番 太郎', homeLocationId: 's11', supportLocationIds: [] }); x.profiles.real1 = { ngDays: [] }; });
   let r = Store.deleteTestData(r0.state);
   assert.ok(r.ok);
   assert.deepEqual(plain(r.state.users.map((u) => u.id)), ['real1']);
   assert.equal(Object.keys(r.state.availability).length, 0);
-  assert.equal(r.state.locations.length, 10); // マスターは残る
+  assert.equal(r.state.locations.length, 5); // マスターは残る
   r = Store.regenerateTestData(r.state);
   assert.equal(r.state.users.length, r0.state.users.length);
   assert.ok(r.state.users.some((u) => u.id === 'real1'));
@@ -241,7 +242,7 @@ test('テスターは各店舗に同じ人数・同じパターン構成。手�
   crews.forEach((u) => { (by[u.homeLocationId] = by[u.homeLocationId] || []).push(u.pattern); });
   const lists = Object.values(by).map((l) => l.slice().sort().join(','));
   assert.equal(new Set(lists).size, 1); // どの店舗も同じ構成
-  assert.equal(Object.keys(by).length, 10);
+  assert.equal(Object.keys(by).length, 5);
   const manual = crews.filter((u) => u.manualNo);
   assert.deepEqual(plain(manual.map((u) => u.manualNo).sort()), [1, 2, 3, 4, 5]);
   assert.equal(new Set(manual.map((u) => u.homeLocationId)).size, 5);
@@ -276,7 +277,7 @@ test('自動応答: 催促を送ると、自動のテスターはすぐに提出
 
 test('自動応答: 期限後の催促は、許可が無ければ既読だけ。許可すると提出する', () => {
   const { Store, E, s: s0, crews } = setup();
-  // 中央店（週ごと・締切7日前）の、締切後・開始前の期間に未提出の自動テスターを作る
+  // 中央口店の、締切後・開始前の期間に未提出の自動テスターを作る
   const u = crews.find((x) => Store.isBot(x) && x.homeLocationId === 's3');
   const p = E.shiftPeriod(Store.openPeriod(s0, 's3'), -1);
   assert.ok(p.start > s0.today && Store.isClosed(s0, 's3', p));
@@ -307,7 +308,7 @@ test('自動応答: ヘルプ募集には、本人の設定で受けられる人
 test('GM のコマンド: 全店舗の仮シフトをまとめて組む（下書きだけ・重複なし・勤務不可の日に入れない・90%以上）', () => {
   const { Store, E, s } = setup();
   const plan = Store.planAll(s, { scope: 'month', month: '2027-01', clear: true });
-  assert.equal(plan.stores.length, 10);
+  assert.equal(plan.stores.length, 5);
   assert.ok(plan.add.length > 0);
   assert.ok(plan.add.every((a) => a.status === 'draft'));
   const all = s.assignments.concat(plan.add);
@@ -318,9 +319,10 @@ test('GM のコマンド: 全店舗の仮シフトをまとめて組む（下書
   assert.ok(plan.add.every((a) => !a.help)); // help を指定しなければヘルプは入れない
   // state は変えない
   assert.equal(Store.load().assignments.length, s.assignments.length);
-  // 受付中の期間（店舗ごと）でも組める。週ごとの店舗は1週間だけ
+  // 受付中の期間でも組める。5店舗とも同じ1週間（店舗どうしの数字をそのまま比べられるように）
   const open = Store.planAll(s, { scope: 'open' });
-  assert.equal(open.stores.find((x) => x.loc === 's3').period.unit, 'week');
+  assert.equal(new Set(open.stores.map((x) => x.period.id)).size, 1);
+  assert.equal(open.stores[0].period.unit, 'week');
 });
 
 test('効果測定: 提出率・自店だけ／ヘルプ込みの充足率・未充足人時・ヘルプが埋まるまでの時間・作成時間を出せる', () => {
@@ -334,7 +336,9 @@ test('効果測定: 提出率・自店だけ／ヘルプ込みの充足率・未
   assert.ok(m.ownRate >= 0.9 && m.ownRate <= 0.95);
   assert.ok(m.rate >= m.ownRate);
   assert.ok(m.unfilledHours >= 0);
-  assert.ok(m.submitRate > 0 && m.submitRate <= 1);
+  // 提出は1週間ごとなので、提出率は受付中の週で見る
+  const w = Store.metrics(st2, 's11', Store.openPeriod(st2, 's11'));
+  assert.ok(w.submitRate > 0 && w.submitRate <= 1);
   assert.equal(Math.round(m.buildH), 2);
 });
 
@@ -525,4 +529,74 @@ test('ヘルプ募集の状態: 人数がそろった募集と、期限が過ぎ
   const filled = st.helpRequests.filter((r) => (r.helpers || []).length >= r.count);
   assert.ok(filled.length > 0);
   filled.forEach((r) => assert.equal(Store.helpPhase(r), r.status === 'open' ? 'filled' : 'withdrawn'));
+});
+
+// ---------- まだ埋まっていない時間（2026-12-26。画面の「◯%・◯時間ぶん」の元の数字） ----------
+// 数え方を実装とは別に書く: 15分ごとに「必要な人数」と「いる人数」を1つずつ数える
+function countByHand(E, req, list, d) {
+  let need = 0;
+  let short = 0;
+  for (let t = 0; t < 1440; t += 15) {
+    const n = req.reduce((a, r) => a + (r.from <= t && t + 15 <= r.to ? r.count : 0), 0);
+    const prev = E.addDays(d, -1);
+    const have = list.filter((a) => (a.date === d && a.from <= t && t + 15 <= a.to) || (a.date === prev && a.from <= t + 1440 && t + 1455 <= a.to)).length;
+    need += n;
+    if (have < n) short += n - have;
+  }
+  return { need, short };
+}
+test('まだ埋まっていない時間: 手で数えた数と合い、5店舗の合計が全体と合う。募集で埋めたあとも合う', () => {
+  const { Store, E, s } = setup();
+  const plan = Store.planAll(s, { scope: 'open', clear: true, help: true });
+  let st = Store.commit(s, (x) => { plan.add.forEach((a) => { a.id = Store.newId(x); x.assignments.push(a); }); Store.linkHelp(x, plan.add, 'gm'); }).state;
+  const check = (state) => plan.stores.map((x) => {
+    const dates = E.periodDates(x.period);
+    const mine = state.assignments.filter((a) => a.locationId === x.loc);
+    const sum = Store.shortOf(state, x.loc, dates);
+    let need = 0; let short = 0;
+    dates.forEach((d, i) => {
+      const h = countByHand(E, Store.requirementsFor(state, x.loc, d), mine, d);
+      assert.deepEqual([sum.days[i].need, sum.days[i].short], [h.need, h.short], x.loc + ' ' + d);
+      // 「何時から何時に何人」の時間を足しても、同じ数になる
+      assert.equal(sum.days[i].gaps.reduce((a, g) => a + (g.to - g.from) / 15 * g.count, 0), h.short);
+      need += h.need; short += h.short;
+    });
+    assert.deepEqual([sum.need, sum.short], [need, short]);
+    // 雛形から手で計算した必要な時間: 平日 43時間 × 5日 + 土日 48時間 × 2日 = 311時間
+    assert.equal(sum.need / 4, 43 * 5 + 48 * 2);
+    assert.equal(sum.made, true);
+    return sum.short;
+  });
+  assert.ok(check(st).some((n) => n > 0));
+  st = Store.secondRecruit(st, 'GM').state;
+  check(st);
+});
+test('まだ埋まっていない時間: 人が余っている時間は、足りない時間を打ち消さない', () => {
+  const { Store, E, s } = setup();
+  const d = E.periodDates(Store.planPeriod(s, 's11'))[2];
+  const ids = s.users.filter((u) => u.role === 'employee').map((u) => u.id);
+  const empty = Store.shortOf(s, 's11', [d], []);
+  assert.equal(empty.made, false);
+  assert.equal(empty.short, empty.need);
+  // 昼（9:00〜14:00、必要1人）に5人入れる: 埋まるのは1人ぶんの5時間だけ。余った4人ぶん（20時間）は、ほかの時間を埋めたことにしない
+  const five = ids.slice(0, 5).map((id, i) => ({ id: 'x' + i, userId: id, locationId: 's11', date: d, from: 540, to: 840, status: 'draft' }));
+  assert.equal(Store.shortOf(s, 's11', [d], five).short, empty.need - 20);
+  // ほかの店舗の勤務は数えない
+  assert.equal(Store.shortOf(s, 's11', [d], five.map((a) => Object.assign({}, a, { locationId: 's12' }))).short, empty.need);
+});
+test('月のどの日に開いても、組む期間に見本の希望があり、空きは1割までに収まる（以前は月の後半に「充足率 1.7%」になっていた）', () => {
+  ['2026-12-26T06:00:00+09:00', '2026-12-31T23:00:00+09:00', '2027-01-15T12:00:00+09:00', '2027-02-19T12:00:00+09:00', '2027-02-28T23:30:00+09:00'].forEach((iso) => {
+    const { Store } = loadStore();
+    Store.setNow(Date.parse(iso));
+    const s = Store.load();
+    const plan = Store.planAll(s, { scope: 'open', clear: true, help: true });
+    assert.equal(new Set(plan.stores.map((x) => x.period.id)).size, 1, iso);
+    plan.stores.forEach((x) => assert.ok(x.rate >= 0.9, iso + ' ' + x.loc + ' ' + (x.rate * 100).toFixed(1)));
+  });
+  // GM が店舗を「月ごと」に変えても、受付中の月の終わりまで希望がある
+  const { Store } = loadStore();
+  Store.setNow(Date.parse('2026-12-26T06:00:00+09:00'));
+  const st = Store.commit(Store.load(), (x) => { x.locations[0].wishUnit = 'month'; }).state;
+  assert.equal(Store.planPeriod(st, 's11').start, '2027-02-01');
+  assert.ok(Object.keys(st.availability).some((k) => k.endsWith('|2027-02-28')));
 });
