@@ -5,8 +5,10 @@ const assert = require('node:assert/strict');
 const { loadStore } = require('./helpers/load-store');
 // 読み込み先（vm）で作られた配列は、そのままだと厳密比較できないので普通のデータにする
 const plain = (x) => JSON.parse(JSON.stringify(x));
+const FIVE = ['北口店', '南口店', '東口店', '西口店', '中央口店'];
+const PROD = { env: 'production' }; // 引き継ぎ（migrate）を使うのは本番の環境だけ
 
-test('新しいテストデータ: 時間帯マスター・架空の会社「デモ食堂」の10店舗・GM/AM テスター・クルー（店舗ごとの人数は CREW_COUNTS）', () => {
+test('新しいテストデータ: 時間帯マスター・架空の会社「デモ食堂」の5店舗・GM/AM テスター・クルー（店舗ごとの人数は CREW_COUNTS）', () => {
   const { Store } = loadStore();
   const t0 = Date.now();
   const s = plain(Store.load());
@@ -17,8 +19,7 @@ test('新しいテストデータ: 時間帯マスター・架空の会社「デ
   ]);
   assert.deepEqual(s.settings.allRange, { from: 0, to: 1440 });
   assert.deepEqual(s.locations.map((l) => l.name.ja), [
-    'デモ食堂 北口店', 'デモ食堂 南口店', 'デモ食堂 中央店', 'デモ食堂 本町店', 'デモ食堂 駅前通り店',
-    'デモ食堂 川沿い店', 'デモ食堂 港町店', 'デモ食堂 緑町店', 'デモ食堂 桜通り店', 'デモ食堂 東町店'
+    'デモ食堂 北口店', 'デモ食堂 南口店', 'デモ食堂 東口店', 'デモ食堂 西口店', 'デモ食堂 中央口店'
   ]);
   assert.ok(s.locations.every((l) => l.block === 'エリアA' && l.blockStatus === 'candidate' && l.active));
   const crews = s.users.filter((u) => u.role === 'employee');
@@ -26,8 +27,9 @@ test('新しいテストデータ: 時間帯マスター・架空の会社「デ
   const want = Store.CREW_COUNTS;
   const total = Object.values(want).reduce((a, b) => a + b, 0);
   assert.equal(crews.length, total);
-  assert.equal(s.users.length, total + 2);
-  assert.deepEqual(admins.map((u) => u.title).sort(), ['AM', 'GM']);
+  assert.equal(s.users.length, total + 1);
+  assert.deepEqual(admins.map((u) => u.title).sort(), ['GM']); // AM は、いったん外している（Store.USE_AM）
+  assert.ok(s.users.every((u) => !('position' in u))); // キッチン・ホールの役割は無い
   const counts = {};
   crews.forEach((u) => { counts[u.homeLocationId] = (counts[u.homeLocationId] || 0) + 1; });
   s.locations.forEach((l) => assert.equal(counts[l.id], want[l.id], l.name.ja));
@@ -71,9 +73,9 @@ test('以前のデータ（version 3）を引き継ぐ: 希望・確定シフト
     ] }
   };
   const before = JSON.parse(JSON.stringify(v3));
-  const { Store, mem } = loadStore({ 'sonaria-scheduler:v3': JSON.stringify(v3) });
+  const { Store, mem } = loadStore({ 'sonaria-scheduler:v3': JSON.stringify(v3) }, PROD);
   const s = plain(Store.load());
-  assert.equal(s.version, 6);
+  assert.equal(s.version, 8);
   // 既存データはそのまま
   assert.deepEqual(s.assignments, before.assignments);
   assert.deepEqual(s.availability, before.availability);
@@ -82,16 +84,17 @@ test('以前のデータ（version 3）を引き継ぐ: 希望・確定シフト
   // 以前の保存データは消さない
   assert.ok(mem['sonaria-scheduler:v3']);
   // マスター
-  // v3 → v4 → v5 → v6: 改訂版の10店舗が有効、改訂版に無い店舗は無効（削除しない）
-  assert.equal(s.locations.filter((l) => l.active).length, 10);
-  assert.equal(s.locations.find((l) => l.id === 's1').name.ja, 'デモ食堂 本町店');
+  // v3 → … → v8: いまの5店舗が有効、ほかの店舗は無効（削除しない）
+  assert.deepEqual(s.locations.filter((l) => l.active).map((l) => Store.shortName(l)), FIVE);
+  assert.equal(s.locations.find((l) => l.id === 's1').name.ja, 'デモ食堂 旧店舗1号');
+  assert.ok(s.locations.find((l) => l.id === 's1' && !l.active && l.removedFromBlock));
   assert.ok(s.locations.find((l) => l.id === 's4' && !l.active && l.removedFromBlock));
   assert.equal(s.settings.stamps[0].id, 'early');
   assert.equal(s.settings.stamps.find((x) => x.id === 'morning').name.ja, '昼帯');
   assert.equal(s.settings.stamps.find((x) => x.id === 'morning').from, 540); // 時間は変わらない
-  assert.ok(s.templates.s10 && s.templates.s14);
+  assert.ok(s.templates.s10 && s.templates.s15);
   assert.equal(s.users.find((u) => u.id === 'a_s1').title, 'AM');
-  assert.equal(s.users.find((u) => u.id === 'a_s1').name, 'AM（デモ食堂 本町店）');
+  assert.equal(s.users.find((u) => u.id === 'a_s1').name, 'AM（デモ食堂 旧店舗1号）');
   assert.ok(s.users.every((u) => u.isTester)); // 試作で作ったアカウントはテスト用の印が付く
   // 個人設定を足す（既存の値は残す）
   assert.equal(s.profiles.t001.weekHours, 20);
@@ -114,7 +117,7 @@ test('個人設定はユーザーごとに分かれている（ほかのクル�
   assert.deepEqual(again.profiles[ids[1]], before);
 });
 
-test('v4 → v5 → v6: 改訂版に無い店舗は無効にし、そこのクルー・勤務は残す。期限の時刻・送信履歴を足す', () => {
+test('v4 → … → v8: いまの5店舗に無い店舗は無効にし、そこのクルー・勤務は残す。期限の時刻・送信履歴を足す', () => {
   const { Store } = loadStore();
   const v5 = plain(Store.load());
   // v4 の形を作る（改訂前の s4 店舗にクルーと勤務がある）
@@ -127,48 +130,83 @@ test('v4 → v5 → v6: 改訂版に無い店舗は無効にし、そこのク�
     requests: [], messages: [], helpRequests: [], fixedPatterns: [], audit: [], nextId: 2, settings: v5.settings
   };
   delete v4.settings.cooldowns;
-  const { Store: S2 } = loadStore({ 'sonaria-scheduler:v4': JSON.stringify(v4) });
+  const { Store: S2 } = loadStore({ 'sonaria-scheduler:v4': JSON.stringify(v4) }, PROD);
   const s = plain(S2.load());
-  assert.equal(s.version, 6);
+  assert.equal(s.version, 8);
   assert.equal(s.locations.find((l) => l.id === 's4').active, false);
   assert.equal(s.users.find((u) => u.id === 't001').homeLocationId, 's4');
   assert.equal(s.assignments.length, 1);
-  assert.equal(s.locations.filter((l) => l.active).length, 10);
-  assert.ok(s.locations.find((l) => l.id === 's13').name.ja.includes('緑町店'));
+  assert.deepEqual(s.locations.filter((l) => l.active).map((l) => S2.shortName(l)), FIVE);
+  assert.equal(s.locations.find((l) => l.id === 's3').name.ja, 'デモ食堂 中央口店');
   assert.equal(s.locations.find((l) => l.id === 's1').deadlineMin, 1440);
   assert.deepEqual(s.settings.cooldowns, { remind: 24, help: 3, publish: null, broadcast: 1 });
   assert.equal(s.users.find((u) => u.id === 'a_corp').locationIds.length, s.locations.length);
 });
 
-test('v5 → v6: 古い店名のデータが残った端末でも、デモ食堂の店名に作り直す（希望・シフト・提出・履歴はそのまま）', () => {
+test('v5 → v8: 古い店名のデータが残った端末でも、デモ食堂の店名に作り直す（希望・シフト・提出・履歴はそのまま）', () => {
   const { Store } = loadStore();
-  const v6 = plain(Store.load());
+  const now = plain(Store.load());
   // v5 の形を作る（店名は以前の会社の名前。実在の名前の代わりに「旧社」を使う）
-  const v5 = JSON.parse(JSON.stringify(v6));
+  const v5 = JSON.parse(JSON.stringify(now));
   v5.version = 5;
   v5.locations.forEach((l, i) => { l.name = { ja: '旧社 ' + (i + 1) + '番目の店', en: 'Old ' + (i + 1) }; l.block = '旧ブロック'; });
   v5.templates.hq.name = { ja: '本部の雛形（旧社型）', en: 'Company template' };
-  const am = v5.users.find((u) => u.title === 'AM');
-  am.name = 'AM（' + (1) + '番目の店）';
+  v5.users.push({ id: 'a_am1', title: 'AM', role: 'store', name: 'AM（1番目の店）', email: 'am@example.test', locationIds: ['s11'], isTester: true });
+  v5.users[0].position = 'kitchen';
   v5.messages.unshift({ id: 'm_old', type: 'help', to: [], text: '【ヘルプ募集】1番目の店 1/9 18:00〜22:00（1名）', at: '2026-12-01T00:00:00Z', readBy: {} });
   v5.audit.unshift({ type: 'hStores', detail: '旧社 3番目の店', at: '2026-12-01T00:00:00Z' });
   const before = JSON.parse(JSON.stringify(v5));
-  const { Store: S2, mem } = loadStore({ 'sonaria-scheduler:v5': JSON.stringify(v5) });
+  const { Store: S2, mem } = loadStore({ 'sonaria-scheduler:v5': JSON.stringify(v5) }, PROD);
   const s = plain(S2.load());
-  assert.equal(s.version, 6);
-  assert.deepEqual(s.locations.map((l) => l.name.ja), v6.locations.map((l) => l.name.ja));
+  assert.equal(s.version, 8);
+  assert.deepEqual(s.locations.map((l) => l.name.ja), now.locations.map((l) => l.name.ja));
   assert.ok(s.locations.every((l) => l.block === 'エリアA'));
   assert.equal(s.locations[0].name.en, 'Demo Diner North Exit');
   assert.equal(s.templates.hq.name.ja, '本部の雛形（24時間営業）');
   // 画面に出る文の古い店名も置き換わる
   assert.equal(s.users.find((u) => u.title === 'AM').name, 'AM（北口店）');
+  // AM は消さずに無効にし、キッチン・ホールの役割は消す
+  assert.equal(s.users.find((u) => u.title === 'AM').active, false);
+  assert.ok(s.users.every((u) => !('position' in u)));
   assert.equal(s.messages[0].text, '【ヘルプ募集】北口店 1/9 18:00〜22:00（1名）');
-  assert.equal(s.audit[0].detail, 'デモ食堂 中央店');
+  assert.equal(s.audit[0].detail, 'デモ食堂 東口店');
   assert.ok(!JSON.stringify(s).includes('旧社'));
   // 希望・シフト・提出はそのまま。以前の保存データは消さない
   assert.deepEqual(s.assignments, before.assignments);
   assert.deepEqual(s.availability, before.availability);
   assert.deepEqual(s.submissions, before.submissions);
   assert.ok(mem['sonaria-scheduler:v5']);
-  assert.ok(mem['sonaria-scheduler:v6']);
+  assert.ok(mem['sonaria-scheduler:v8']);
+});
+
+test('体験版: 以前の10店舗のデータが残っているブラウザでも、新しい5店舗で始まる（以前の保存は消さない）', () => {
+  const old = { version: 6, rev: 40, locations: ['s11', 's12', 's3', 's1', 's2', 's9', 's5', 's13', 's6', 's14'].map((id, i) => ({ id, name: { ja: 'デモ食堂 ' + ['北口店', '南口店', '中央店', '本町店', '駅前通り店', '川沿い店', '港町店', '緑町店', '桜通り店', '東町店'][i], en: id }, active: true })), users: [{ id: 'c085', role: 'employee', homeLocationId: 's2' }], assignments: [{ id: 'as1', userId: 'c085', locationId: 's2' }] };
+  const { Store, mem } = loadStore({ 'sonaria-scheduler:v6': JSON.stringify(old) });
+  const s = plain(Store.load());
+  assert.equal(s.version, 8);
+  assert.deepEqual(s.locations.map((l) => Store.shortName(l)), FIVE);
+  // 外した店舗の名前・番号が、所属・応援・シフト・ヘルプ・雛形・文のどこにも残らない
+  const ids = s.locations.map((l) => l.id);
+  s.users.forEach((u) => (u.role === 'employee' ? [u.homeLocationId].concat(u.supportLocationIds) : u.locationIds).forEach((x) => assert.ok(ids.includes(x), u.id + ' ' + x)));
+  s.assignments.forEach((a) => assert.ok(ids.includes(a.locationId) && (!a.helpFrom || ids.includes(a.helpFrom)), a.id));
+  s.helpRequests.forEach((r) => assert.ok(ids.includes(r.fromLoc)));
+  assert.deepEqual(Object.keys(s.templates).sort(), ids.concat('hq').sort());
+  ['中央店', '本町', '駅前', '川沿い', '港町', '緑町', '桜通り', '東町'].forEach((n) => assert.ok(!JSON.stringify(s).includes(n), n));
+  assert.equal(mem['sonaria-scheduler:v6'], JSON.stringify(old));
+  // 2回目に開いたときは、保存した5店舗の続きから
+  const r = Store.commit(Store.load(), (x) => { x.profiles.c001.weekHours = 33; });
+  assert.ok(r.ok);
+  assert.equal(loadStore(mem).Store.load().profiles.c001.weekHours, 33);
+});
+
+test('体験版: 以前のデータでブラウザの空きが足りないときは、以前の見本を空けて保存する。保存できないブラウザでも動く', () => {
+  const big = 'x'.repeat(1000000);
+  const { Store, mem } = loadStore({ 'sonaria-scheduler:v6': big }, { quota: 1200000 });
+  Store.load();
+  assert.ok(mem['sonaria-scheduler:v8']);
+  assert.ok(!mem['sonaria-scheduler:v6']);
+  const none = loadStore({}, { quota: 0 }).Store;
+  const r = none.commit(none.load(), (x) => { x.profiles.c001.weekHours = 33; });
+  assert.ok(r.ok);
+  assert.equal(none.load().profiles.c001.weekHours, 33); // 画面の中に持っている分から続ける
 });

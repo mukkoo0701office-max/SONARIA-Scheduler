@@ -4,14 +4,21 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-function loadStore(initial) {
+// opts.env: 'production' で本番の環境 / opts.quota: 保存できる文字数の上限（ブラウザの空きが足りない場面を試す）
+function loadStore(initial, opts) {
+  opts = opts || {};
   const mem = Object.assign({}, initial || {});
   const localStorage = {
     getItem: (k) => (k in mem ? mem[k] : null),
-    setItem: (k, v) => { mem[k] = String(v); },
+    setItem: (k, v) => {
+      const used = Object.keys(mem).reduce((n, x) => n + (x === k ? 0 : mem[x].length), 0);
+      if (opts.quota != null && used + String(v).length > opts.quota) throw new Error('QuotaExceededError');
+      mem[k] = String(v);
+    },
     removeItem: (k) => { delete mem[k]; }
   };
   const window = { localStorage };
+  if (opts.env) window.SONARIA_ENV = opts.env;
   const ctx = vm.createContext({ window, Intl, Date, Math, JSON, Object, Array, String, Number });
   window.self = window;
   for (const f of ['engine.js', 'store.js']) {
